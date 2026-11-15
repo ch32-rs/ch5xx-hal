@@ -1256,7 +1256,7 @@ macro_rules! impl_pins {
 // and the CH583 EVT register header, despite missing family pin metadata.
 #[cfg(any(ch569, ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pins!(SPI0, 0, sck: PA13, mosi: PA14, miso: PA15);
-#[cfg(any(ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_spi0)]
 impl_pins!(SPI0, 1, sck: PB13, mosi: PB14, miso: PB15);
 // CH572/CH570: SCK PA5, MOSI PA7, MISO PA6 (SDK `SPI_8bit` example, default
 // routing). Chip select is PA4, driven from GPIO like the other dies.
