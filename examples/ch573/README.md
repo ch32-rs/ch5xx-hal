@@ -27,6 +27,7 @@ cargo run --release --bin bringup --no-default-features
 | `watchdog` | Overflow reset and the overflow flag | none |
 | `timer_counter` | TMR0-TMR3 counting against the RTC, `CYCLE_END` | none |
 | `uart_loopback` | UART1 at three bit rates plus a `split()` stream | PA8 to PA9 |
+| `spi_loopback` | SPI0 in both clock modes, two bit rates, in-place transfer | PA14 to PA15 |
 | `embassy_time` | Embassy timebase on the V3A SysTick or on TMR0 | see below |
 
 `embassy_time` needs a time driver feature; the crate defaults to
