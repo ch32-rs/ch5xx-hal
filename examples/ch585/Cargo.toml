@@ -27,6 +27,10 @@ required-features = ["flash"]
 name = "nfc_picc_t2t"
 required-features = ["highcode", "time-driver-systick"]
 
+[[bin]]
+name = "nfc_pcd_reader"
+required-features = ["highcode"]
+
 [dependencies]
 ch5xx-hal = { path = "../../", features = ["ch585", "rt", "memory-x"] }
 

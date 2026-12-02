@@ -94,6 +94,11 @@ jobs:
             echo "::group::examples/$example"
             ( cd examples/"$example" && cargo +nightly build --release --bins $features )
             echo "::endgroup::"
+            if [ "$example" = ch585 ]; then
+              echo "::group::examples/ch585 (NFC highcode)"
+              ( cd examples/ch585 && cargo +nightly build --release --bin nfc_picc_t2t --bin nfc_pcd_reader --features highcode )
+              echo "::endgroup::"
+            fi
           done
 
   msrv:
