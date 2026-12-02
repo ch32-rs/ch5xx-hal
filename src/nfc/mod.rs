@@ -5,10 +5,17 @@
 //! - A hardware PCD (reader) TX/RX FIFO engine (`NFC_IRQn`)
 //! - A 1-cycle combinational Crypto1 LFSR/keystream evaluator (`+0x18..+0x20`)
 //!
-//! Pure protocol codecs live in [`iso14443a`] and [`ndef`].
+//! In **PICC (card emulation)** mode (`picc`, enabled when neither
+//! `time-driver-tmr0` nor `time-driver-tmr3` is active), the `0x4000_E000`
+//! block acts as the analog front-end while `TMR0` (13.56 MHz capture +
+//! circular DMA) and `TMR3` (13.56 MHz PWM + DMA) drive the Modified Miller RX
+//! and Manchester TX baseband.
 
 pub mod iso14443a;
 pub mod ndef;
+#[cfg(all(not(feature = "time-driver-tmr0"), not(feature = "time-driver-tmr3"), tmr3))]
+pub mod picc;
+pub mod t2t;
 
 use crate::pac;
 

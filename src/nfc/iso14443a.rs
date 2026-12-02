@@ -5,6 +5,11 @@
 //! All functions in this module are pure `no_std` Rust with no hardware
 //! accesses so they can be exhaustively unit-tested on the host.
 
+// Some card-emulation baseband helpers (`TMR0_*`, `TMR3_*`, the DMA Manchester
+// encoders, Miller) serve only `picc`, which is left out when `TMR0` or `TMR3`
+// runs the time driver.
+#![cfg_attr(any(feature = "time-driver-tmr0", feature = "time-driver-tmr3"), allow(dead_code))]
+
 /// ISO/IEC 14443-3A short-frame commands.
 pub const CMD_REQA: u8 = 0x26;
 pub const CMD_WUPA: u8 = 0x52;
@@ -23,29 +28,29 @@ pub const SAK_COMPLETE_ISODEP: u8 = 0x20;
 
 /// `TMR0` capture word threshold separating real pulse durations (`< 0x0200_0000`)
 /// from timeout / idle / processed sentinel words (`>= 0x0200_0000`).
-pub const TMR0_IDLE_BIT: u32 = 0x0200_0000;
+pub(crate) const TMR0_IDLE_BIT: u32 = 0x0200_0000;
 
 /// Sentinel written back into consumed `TMR0` DMA slots.
-pub const TMR0_CONSUMED_SENTINEL: u32 = 0x0200_0001;
+pub(crate) const TMR0_CONSUMED_SENTINEL: u32 = 0x0200_0001;
 
 /// `TMR0` capture timeout (`CNT_END = 288` cycles of 13.56 MHz = 2.25 etu).
-pub const TMR0_PICC_CNT_END: u32 = 288;
+pub(crate) const TMR0_PICC_CNT_END: u32 = 288;
 
 /// `TMR3` PWM period (`CNT_END = 18` cycles in `PWM_Times_4` 13.56 MHz mode).
-pub const TMR3_PICC_CNT_END: u32 = 18;
+pub(crate) const TMR3_PICC_CNT_END: u32 = 18;
 
 /// `TMR3` DMA duty value for active 848 kHz subcarrier half-bit (`8 / 18` ≈ 50%).
-pub const MANCHESTER_ON: u8 = 8;
+pub(crate) const MANCHESTER_ON: u8 = 8;
 /// `TMR3` DMA duty value for silent half-bit.
-pub const MANCHESTER_OFF: u8 = 0;
+pub(crate) const MANCHESTER_OFF: u8 = 0;
 
 /// Number of trailing zero words appended after Manchester data for EoF + PWM drain.
-pub const MANCHESTER_EOF_WORDS: usize = 9;
+pub(crate) const MANCHESTER_EOF_WORDS: usize = 9;
 
 /// Minimum `TMR3` DMA buffer size (in `u32` words) to encode `bit_len` bits.
 /// SoF (2) + per full byte 9 bits * 2 half-bits + remainder * 2 + EoF (9).
 #[inline]
-pub const fn manchester_dma_words(bit_len: usize) -> usize {
+pub(crate) const fn manchester_dma_words(bit_len: usize) -> usize {
     let full_bytes = bit_len / 8;
     let rem_bits = bit_len % 8;
     2 + full_bytes * 18 + rem_bits * 2 + MANCHESTER_EOF_WORDS
@@ -53,7 +58,7 @@ pub const fn manchester_dma_words(bit_len: usize) -> usize {
 
 /// Pre-encoded half-bit byte count (excluding SoF and EoF) for `bit_len` bits.
 #[inline]
-pub const fn manchester_raw_len(bit_len: usize) -> usize {
+pub(crate) const fn manchester_raw_len(bit_len: usize) -> usize {
     let full_bytes = bit_len / 8;
     let rem_bits = bit_len % 8;
     full_bytes * 18 + rem_bits * 2
@@ -131,7 +136,7 @@ pub const fn calc_bcc(uid4: &[u8; 4]) -> u8 {
 /// Incremental Modified Miller decoder for `TMR0` 13.56 MHz rising-to-rising
 /// capture durations.
 #[derive(Clone, Copy, Debug)]
-pub struct MillerDecoder {
+pub(crate) struct MillerDecoder {
     acc: u32,
     prev_bit: u8,
     bit_in_byte: u8,
@@ -141,7 +146,7 @@ pub struct MillerDecoder {
 
 /// Outcome of feeding one `TMR0` capture word into [`MillerDecoder`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MillerStep {
+pub(crate) enum MillerStep {
     /// Keep feeding capture words.
     Continue,
     /// End-of-frame reached cleanly (`>= 0x0200_0000`).
@@ -172,6 +177,7 @@ impl MillerDecoder {
     }
 
     /// Number of decoded bits so far (including parity bits).
+    #[cfg(test)]
     #[inline]
     pub const fn total_bits(&self) -> u16 {
         self.total_bits
@@ -304,7 +310,7 @@ impl MillerDecoder {
 ///
 /// Returns the number of bytes written to `out`.
 #[cfg_attr(all(target_arch = "riscv32", feature = "highcode"), link_section = ".highcode")]
-pub fn encode_manchester_raw(data: &[u8], parity: &[u8], bit_len: usize, out: &mut [u8]) -> Option<usize> {
+pub(crate) fn encode_manchester_raw(data: &[u8], parity: &[u8], bit_len: usize, out: &mut [u8]) -> Option<usize> {
     let needed = manchester_raw_len(bit_len);
     if out.len() < needed || data.len() < bit_len.div_ceil(8) || parity.len() < bit_len / 8 {
         return None;
@@ -349,7 +355,7 @@ pub fn encode_manchester_raw(data: &[u8], parity: &[u8], bit_len: usize, out: &m
 /// Encode a complete PICC Manchester frame (SoF + data/parity + EoF) into the
 /// `TMR3` `u32` DMA buffer. Returns the total number of `u32` words written.
 #[cfg_attr(all(target_arch = "riscv32", feature = "highcode"), link_section = ".highcode")]
-pub fn encode_manchester_dma(data: &[u8], parity: &[u8], bit_len: usize, dma_out: &mut [u32]) -> Option<usize> {
+pub(crate) fn encode_manchester_dma(data: &[u8], parity: &[u8], bit_len: usize, dma_out: &mut [u32]) -> Option<usize> {
     let total = manchester_dma_words(bit_len);
     if dma_out.len() < total || data.len() < bit_len.div_ceil(8) || parity.len() < bit_len / 8 {
         return None;
@@ -405,7 +411,7 @@ pub fn encode_manchester_dma(data: &[u8], parity: &[u8], bit_len: usize, dma_out
 /// Copy a pre-encoded Manchester raw half-bit slice (from [`encode_manchester_raw`])
 /// into the `TMR3` `u32` DMA buffer with SoF and EoF framing.
 #[cfg_attr(all(target_arch = "riscv32", feature = "highcode"), link_section = ".highcode")]
-pub fn expand_manchester_raw_to_dma(raw: &[u8], dma_out: &mut [u32]) -> Option<usize> {
+pub(crate) fn expand_manchester_raw_to_dma(raw: &[u8], dma_out: &mut [u32]) -> Option<usize> {
     let total = 2 + raw.len() + MANCHESTER_EOF_WORDS;
     if dma_out.len() < total {
         return None;

@@ -17,10 +17,15 @@ time-driver-tmr3 = ["ch5xx-hal/time-driver-tmr3"]
 # Internal FlashROM driver. Only the `flash` example needs it, and it changes
 # the linker layout (the erase/program routines run from `.highcode`).
 flash = ["ch5xx-hal/flash"]
+highcode = ["ch5xx-hal/highcode"]
 
 [[bin]]
 name = "flash"
 required-features = ["flash"]
+
+[[bin]]
+name = "nfc_picc_t2t"
+required-features = ["highcode", "time-driver-systick"]
 
 [dependencies]
 ch5xx-hal = { path = "../../", features = ["ch585", "rt", "memory-x"] }
