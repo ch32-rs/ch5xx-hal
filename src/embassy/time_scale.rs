@@ -6,7 +6,7 @@
 
 /// `counts` counter ticks per `ticks` embassy ticks, in lowest terms.
 #[derive(Clone, Copy)]
-pub(super) struct TimeScale {
+pub(crate) struct TimeScale {
     /// Counter to embassy ticks: x * ticks / counts, rounded down.
     to_ticks: Ratio,
     /// Embassy to counter ticks: x * counts / ticks, rounded up.
@@ -14,7 +14,7 @@ pub(super) struct TimeScale {
 }
 
 impl TimeScale {
-    pub(super) const fn new(clock_hz: u32, tick_hz: u64) -> Self {
+    pub(crate) const fn new(clock_hz: u32, tick_hz: u64) -> Self {
         assert!(clock_hz != 0 && tick_hz != 0);
         let common = gcd(clock_hz as u64, tick_hz);
         // `counts` divides `clock_hz`, so it fits in 32 bits; `ticks` can be any width.
@@ -27,12 +27,18 @@ impl TimeScale {
     }
 
     /// Counter ticks to embassy ticks, rounded down so `now()` never runs ahead.
-    pub(super) fn ticks_from_counter(&self, count: u64) -> u64 {
+    pub(crate) fn ticks_from_counter(&self, count: u64) -> u64 {
         self.to_ticks.apply(count, false)
     }
 
+    /// Counter ticks to embassy ticks, rounded up so a wait never comes back short.
+    #[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
+    pub(crate) fn ticks_from_counter_ceil(&self, count: u64) -> u64 {
+        self.to_ticks.apply(count, true)
+    }
+
     /// Embassy ticks to counter ticks, rounded up so an alarm never fires early.
-    pub(super) fn counter_from_ticks(&self, ticks: u64) -> u64 {
+    pub(crate) fn counter_from_ticks(&self, ticks: u64) -> u64 {
         // `u64::MAX` is embassy's "never"; keep it as "never".
         if ticks == u64::MAX {
             return u64::MAX;
@@ -188,6 +194,11 @@ mod tests {
                         scale.ticks_from_counter(x),
                         reference(x, tick_hz, hz as u64, false),
                         "to ticks: x={x} hz={hz} tick_hz={tick_hz}"
+                    );
+                    assert_eq!(
+                        scale.to_ticks.apply(x, true),
+                        reference(x, tick_hz, hz as u64, true),
+                        "to ticks, rounded up: x={x} hz={hz} tick_hz={tick_hz}"
                     );
                     if x != u64::MAX {
                         assert_eq!(

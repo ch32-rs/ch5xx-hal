@@ -39,7 +39,7 @@
 
 use crate::pac;
 
-mod time_scale;
+pub(crate) mod time_scale;
 
 // The shared reload state machine drives the TMR instances and the up-counter
 // SysTick. CH573's down-counter driver carries its own state, so it does not

@@ -73,6 +73,14 @@ const fn ticks_per_us_q16(hz: u32) -> u32 {
 static TICKS_PER_US_Q16: crate::atomic::AtomicU32 =
     crate::atomic::AtomicU32::new(ticks_per_us_q16(crate::rcc::DEFAULT_FREQUENCY.0));
 
+/// Measured-rate conversion to driver ticks for the cold fallback of `delay_us`.
+#[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
+static TIMEBASE_SCALE: critical_section::Mutex<core::cell::Cell<crate::embassy::time_scale::TimeScale>> =
+    critical_section::Mutex::new(core::cell::Cell::new(crate::embassy::time_scale::TimeScale::new(
+        crate::rcc::DEFAULT_FREQUENCY.0,
+        embassy_time_driver::TICK_HZ,
+    )));
+
 /// RTC block, whose `CNT_32K` counter is clocked by the independent 32 kHz
 /// oscillator and keeps running across anything the PLL does.
 #[cfg(not(delay_no_rtc))]
@@ -195,6 +203,11 @@ unsafe fn measure() {
     TICKS_PER_SEC.store(hz, Ordering::Relaxed);
     #[cfg(not(all(feature = "time-driver-systick", systick_downcounter)))]
     TICKS_PER_US_Q16.store(ticks_per_us_q16(hz), Ordering::Relaxed);
+    #[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
+    critical_section::with(|cs| {
+        let scale = crate::embassy::time_scale::TimeScale::new(hz, embassy_time_driver::TICK_HZ);
+        TIMEBASE_SCALE.borrow(cs).set(scale);
+    });
 }
 
 /// The SysTick rate this module measured at [`crate::init`] or at the last
@@ -328,12 +341,8 @@ impl Delay {
     #[cold]
     #[inline(never)]
     fn finish_on_timebase(&mut self, remaining: u64) {
-        let hz = TICKS_PER_SEC.load(Ordering::Relaxed) as u64;
-        // `remaining * TICK_HZ / hz`, rounded up; split so the product cannot
-        // overflow `u64`.
-        let whole = (remaining / hz) * embassy_time_driver::TICK_HZ;
-        let frac = ((remaining % hz) * embassy_time_driver::TICK_HZ).div_ceil(hz);
-        self.wait_ticks(whole + frac);
+        let scale = critical_section::with(|cs| TIMEBASE_SCALE.borrow(cs).get());
+        self.wait_ticks(scale.ticks_from_counter_ceil(remaining));
     }
 
     /// Busy-wait for `us` microseconds (V3A down-counter).
