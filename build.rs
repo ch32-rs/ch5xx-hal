@@ -285,10 +285,12 @@ fn main() {
         }
     }
     // TMR0/TMR3 can run the NFC 13.56 MHz clock only on dies with an NFC
-    // front end; the CH572 family has none. NFC is a register-less
-    // placeholder, so this reads the name rather than a register block.
+    // front end; the CH572 family has none.
     if family_has_peripheral(&chip_name, "NFC") {
         println!("cargo:rustc-cfg=nfc_clock");
+    }
+    if register_version_opt(&chip_name, "nfc").as_deref() == Some("ch585") {
+        println!("cargo:rustc-cfg=nfc_ch585");
     }
     // Not every die routes every timer to a pin. The `PIN_TMRn` remap fields
     // in PIN_ALTERNATE are the metadata's record of it; the pin tables and the

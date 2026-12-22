@@ -48,7 +48,8 @@ this HAL.
 | `usbhs` | USBHS device, EP0–7, 8–512-byte bulk packets |
 | Embassy time driver | SysTick or TMR0–TMR3 |
 | Timer count/PWM/capture/DMA | Experimental |
-| USB host, BLE, NFC | Not implemented |
+| `nfc` | CH584/CH585 NFC-A reader (ISO-DEP, Type 2 and Type 4 Tag) and card emulation (Type 2 Tag) |
+| USB host, BLE | Not implemented |
 
 ## Quick start
 

@@ -1,0 +1,20 @@
+# Runs the unit tests of the NFC protocol modules on the host:
+# `cargo test --manifest-path tests/host/Cargo.toml`. Those modules use no
+# peripheral, so they build here as they are.
+[package]
+name = "nfc-host-tests"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+critical-section = { version = "1.2", features = ["std"] }
+
+[features]
+# Named by the modules' attributes (SRAM placement, time-driver gating); unused
+# on the host.
+highcode = []
+time-driver-tmr0 = []
+time-driver-tmr3 = []
+
+[workspace]

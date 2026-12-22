@@ -102,6 +102,8 @@ pub mod flash;
 pub mod gpio;
 #[cfg(i2c_present)]
 pub mod i2c;
+#[cfg(nfc_ch585)]
+pub mod nfc;
 #[cfg(any(power_sleep, power_sleep_ch59x))]
 pub mod power;
 #[cfg(any(pwmx_ch569, pwmx_ch572, pwmx_ch573, pwmx_ch585, pwmx_ch592))]
