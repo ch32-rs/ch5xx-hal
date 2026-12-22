@@ -19,7 +19,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_time_queue_utils::Queue;
 
-use crate::atomic::{AtomicU32, Ordering};
+use super::time_scale::TimeScale;
 use crate::pac::SYSTICK;
 
 /// Longest span programmed into one reload period.
@@ -66,8 +66,8 @@ fn load_period(period: u64) {
 }
 
 struct State {
-    /// Configured nominal counter ticks per second.
-    hz: AtomicU32,
+    /// Counter ticks <-> embassy ticks, set once by `reset`.
+    scale: Mutex<CriticalSectionRawMutex, Cell<TimeScale>>,
     /// Tick count at the instant the counter was last loaded.
     base: Mutex<CriticalSectionRawMutex, Cell<u64>>,
     /// Value last loaded into the counter.
@@ -78,7 +78,8 @@ struct State {
 impl State {
     const fn new() -> Self {
         Self {
-            hz: AtomicU32::new(1), // replaced by `reset` before use
+            // Replaced by `reset` before use.
+            scale: Mutex::new(Cell::new(TimeScale::new(1, embassy_time_driver::TICK_HZ))),
             base: Mutex::new(Cell::new(0)),
             period: Mutex::new(Cell::new(0)),
             queue: Mutex::new(RefCell::new(Queue::new())),
@@ -110,20 +111,22 @@ impl State {
         critical_section::with(|cs| self.ticks_locked(cs))
     }
 
+    /// The scale is copied out so the multiplications run outside the critical section.
+    #[inline]
+    fn scale(&self) -> TimeScale {
+        critical_section::with(|cs| self.scale.borrow(cs).get())
+    }
+
     /// Counter ticks → embassy ticks, rounding down.
     #[inline]
     fn ticks_to_time(&self, ticks: u64) -> u64 {
-        let hz = self.hz.load(Ordering::Relaxed) as u64;
-        ticks / hz * embassy_time_driver::TICK_HZ + ticks % hz * embassy_time_driver::TICK_HZ / hz
+        self.scale().ticks_from_counter(ticks)
     }
 
-    /// Embassy ticks → counter ticks, rounding up.
+    /// Embassy ticks → counter ticks, rounding up; saturates at "never".
     #[inline]
     fn time_to_ticks(&self, time: u64) -> u64 {
-        let hz = self.hz.load(Ordering::Relaxed) as u64;
-        let whole = (time / embassy_time_driver::TICK_HZ).saturating_mul(hz);
-        let frac = (time % embassy_time_driver::TICK_HZ * hz).div_ceil(embassy_time_driver::TICK_HZ);
-        whole.saturating_add(frac)
+        self.scale().counter_from_ticks(time)
     }
 
     /// Load the next period for absolute counter tick `at`.
@@ -159,7 +162,9 @@ impl State {
 
     /// Record the configured rate and reset the timebase to zero.
     fn reset(&self, cs: CriticalSection, hz: u32) {
-        self.hz.store(hz, Ordering::Relaxed);
+        self.scale
+            .borrow(cs)
+            .set(TimeScale::new(hz, embassy_time_driver::TICK_HZ));
         self.base.borrow(cs).set(0);
         self.period.borrow(cs).set(0);
     }
@@ -174,6 +179,8 @@ embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver {
 });
 
 impl embassy_time_driver::Driver for Driver {
+    // Out of line: with LTO the conversion would otherwise be copied into every `Instant::now()`.
+    #[inline(never)]
     fn now(&self) -> u64 {
         self.state.ticks_to_time(self.state.ticks())
     }

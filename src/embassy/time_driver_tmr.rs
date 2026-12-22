@@ -125,6 +125,8 @@ embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver {
 });
 
 impl embassy_time_driver::Driver for Driver {
+    // Out of line: with LTO the conversion would otherwise be copied into every `Instant::now()`.
+    #[inline(never)]
     fn now(&self) -> u64 {
         self.state.ticks_to_time(self.state.ticks(&self.timer))
     }
