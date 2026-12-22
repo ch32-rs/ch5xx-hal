@@ -171,7 +171,8 @@ fn timing(input: Hertz, frequency: Hertz, duty: Duty) -> Result<Timing, ConfigEr
     };
     // Vendor formula: CCR = Fsys / (speed * factor), with a floor of 4 in
     // standard mode and 1 in fast mode.
-    let mut ccr = u64::from(input.0) / (u64::from(frequency.0) * factor);
+    // At most 400 kHz * 25, so u32 holds the divisor.
+    let mut ccr = input.0 / (frequency.0 * factor);
     ccr = ccr.max(if fast { 1 } else { 4 });
     if ccr > 0x0fff {
         return Err(ConfigError::Frequency);

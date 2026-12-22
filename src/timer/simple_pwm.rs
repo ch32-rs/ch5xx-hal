@@ -100,6 +100,8 @@ impl<T: Instance> embedded_hal::pwm::SetDutyCycle for SimplePwm<'_, T> {
         u16::MAX
     }
     fn set_duty_cycle(&mut self, duty: u16) -> Result<(), Error> {
-        self.set_duty((self.inner.period.get() as u64 * duty as u64 / u16::MAX as u64) as u32)
+        // floor(period * duty / 65535) in u32: with period = q * 65535 + r, r * duty < 2^32.
+        let (period, max, duty) = (self.inner.period.get(), u32::from(u16::MAX), u32::from(duty));
+        self.set_duty(period / max * duty + period % max * duty / max)
     }
 }

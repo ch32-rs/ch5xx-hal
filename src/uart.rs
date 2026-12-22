@@ -1169,24 +1169,27 @@ fn configure<T: Instance, const REMAP: u8>(config: &Config, enable_tx: bool) -> 
     // DIV = 1, so DL = Fsys / (8 * baud), rounded to the nearest integer.
     // The datasheet's reference clock is Fsys * 2 / DIV divided by 16 * DL.
     // Validate before touching the mux or resetting a working peripheral.
-    let baud = config.baudrate as u64;
-    if baud == 0 {
-        return Err(ConfigError::BaudrateTooHigh);
-    }
-    let denominator = 8 * baud;
-    let dl = (T::frequency().0 as u64 + denominator / 2) / denominator;
+    let baud = config.baudrate;
+    let freq = T::frequency().0;
+    // A baud rate whose 8x overflows u32 is far above any Fsys / 8.
+    let denominator = match baud.checked_mul(8) {
+        Some(d) if d != 0 => d,
+        _ => return Err(ConfigError::BaudrateTooHigh),
+    };
+    // Round to nearest; split so `freq + denominator / 2` cannot overflow u32.
+    let dl = freq / denominator + u32::from(freq % denominator >= denominator - denominator / 2);
     if dl == 0 {
         return Err(ConfigError::BaudrateTooHigh);
     }
-    if dl > u16::MAX as u64 {
+    if dl > u32::from(u16::MAX) {
         return Err(ConfigError::BaudrateTooLow);
     }
     // The realised rate is Fsys / (8 * DL). More than two percent off is
     // refused rather than programmed: 115200 at the 5.333 MHz reset clock lands
     // at about 111.1 kbaud, which an external receiver will not accept.
-    let actual = T::frequency().0 as u64 / (8 * dl);
+    let actual = freq / (8 * dl);
     let error = actual.abs_diff(baud);
-    if error * 100 > baud * 2 {
+    if u64::from(error) * 100 > u64::from(baud) * 2 {
         return Err(ConfigError::Baudrate);
     }
 

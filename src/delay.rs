@@ -64,7 +64,8 @@ static TICKS_PER_SEC: crate::atomic::AtomicU32 = crate::atomic::AtomicU32::new(c
 /// raw ticks.
 #[cfg(not(all(feature = "time-driver-systick", systick_downcounter)))]
 const fn ticks_per_us_q16(hz: u32) -> u32 {
-    ((((hz as u64) << 16) + 999_999) / 1_000_000) as u32
+    // ceil(hz * 2^16 / 10^6) = ceil(hz * 1024 / 15625), split so `rem * 1024` fits u32.
+    hz / 15_625 * 1024 + (hz % 15_625 * 1024 + 15_624) / 15_625
 }
 
 /// [`ticks_per_us_q16`] for the measured rate, so `delay_us` needs no division.
@@ -399,11 +400,12 @@ unsafe fn calibrate() -> u32 {
         };
 
         let end = SYSTICK.cntl().read().cntl();
-        let ticks = elapsed_ticks(start, end) as u64;
-        let rtc_delta = rtc_delta as u64;
+        let ticks = elapsed_ticks(start, end);
+        let rtc_delta = rtc_delta as u32;
 
-        // ticks per second = ticks * RTC_HZ / rtc_delta
-        *sample = (ticks * RTC_HZ as u64 / rtc_delta) as u32;
+        // ticks per second = ticks * RTC_HZ / rtc_delta, in u32: the remainder is
+        // below the 16-bit `rtc_delta`, so its product with `RTC_HZ` cannot overflow.
+        *sample = ticks / rtc_delta * RTC_HZ + ticks % rtc_delta * RTC_HZ / rtc_delta;
     }
 
     samples.sort_unstable();
