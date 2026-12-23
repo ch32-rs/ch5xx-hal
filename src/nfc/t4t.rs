@@ -123,8 +123,9 @@ pub fn read_capability_container<T: Apdu>(t: &mut T) -> Result<CapabilityContain
     let mut select = [0u8; 13];
     select[..5].copy_from_slice(&[0x00, 0xA4, 0x04, 0x00, NDEF_AID.len() as u8]);
     select[5..12].copy_from_slice(&NDEF_AID);
-    select[12] = 0x00; // Le
-    let mut rapdu = [0u8; 32];
+    // `Le = 00`: the card may answer with up to 256 bytes of FCI, plus the status word.
+    select[12] = 0x00;
+    let mut rapdu = [0u8; 258];
     command(t, &select, &mut rapdu)?;
 
     select_file(t, CC_FILE_ID)?;
@@ -172,6 +173,8 @@ mod tests {
         cc: [u8; 15],
         ndef: [u8; 128],
         reads: usize,
+        /// FCI length returned by the NDEF application `SELECT`.
+        fci_len: usize,
     }
 
     impl SimTag {
@@ -188,6 +191,7 @@ mod tests {
                 ],
                 ndef,
                 reads: 0,
+                fci_len: 0,
             }
         }
     }
@@ -203,7 +207,13 @@ mod tests {
             match (c[0], c[1], c[2]) {
                 (0x00, 0xA4, 0x04) => {
                     self.app_selected = c[4] == 7 && c[5..12] == NDEF_AID;
-                    status(r, 0, if self.app_selected { 0x9000 } else { 0x6A82 })
+                    if !self.app_selected {
+                        return status(r, 0, 0x6A82);
+                    }
+                    // Like the ISO-DEP session, refuse an answer that does not fit.
+                    let fci = r.get_mut(..self.fci_len + 2).ok_or(())?;
+                    fci.fill(0x6F);
+                    status(r, self.fci_len, 0x9000)
                 }
                 (0x00, 0xA4, 0x00) if self.app_selected => {
                     let id = u16::from_be_bytes([c[5], c[6]]);
@@ -252,6 +262,15 @@ mod tests {
         assert_eq!(tag.reads, 2 + n.div_ceil(16));
         let rec = crate::nfc::ndef::records(&out[..len]).next().unwrap().unwrap();
         assert!(matches!(rec.kind(), crate::nfc::ndef::RecordKind::Uri { .. }));
+    }
+
+    #[test]
+    fn select_answer_with_a_256_byte_fci() {
+        let mut tag = SimTag::new(&[0xD0, 0, 0], 0x20);
+        tag.fci_len = 256;
+        let mut out = [0u8; 16];
+        assert_eq!(read_ndef(&mut tag, &mut out), Ok(3));
+        assert_eq!(&out[..3], &[0xD0, 0, 0]);
     }
 
     #[test]

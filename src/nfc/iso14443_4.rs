@@ -797,6 +797,34 @@ mod tests {
     }
 
     #[test]
+    fn isodep_receives_256_data_bytes_in_chained_blocks() {
+        // FSD = 64 bytes with CRC: at most 61 INF bytes per block, so 256 data
+        // bytes and the status word take five blocks.
+        let rapdu: [u8; 258] = core::array::from_fn(|i| i as u8);
+        let mut blocks = [[0u8; 62]; 5];
+        let mut lens = [0usize; 5];
+        for (k, chunk) in rapdu.chunks(61).enumerate() {
+            let chaining = if k < 4 { PCB_CHAINING } else { 0 };
+            blocks[k][0] = PCB_I_BLOCK | chaining | (k as u8 & 1);
+            blocks[k][1..1 + chunk.len()].copy_from_slice(chunk);
+            lens[k] = 1 + chunk.len();
+        }
+        let steps: &[(&[u8], Result<&[u8], MockErr>)] = &[
+            (&[0x02, 0x00, 0xA4], Ok(&blocks[0][..lens[0]])),
+            (&[PCB_R_ACK | 1], Ok(&blocks[1][..lens[1]])),
+            (&[PCB_R_ACK], Ok(&blocks[2][..lens[2]])),
+            (&[PCB_R_ACK | 1], Ok(&blocks[3][..lens[3]])),
+            (&[PCB_R_ACK], Ok(&blocks[4][..lens[4]])),
+        ];
+        let mut s = session_fsc(5, 4);
+        let mut link = ScriptedLink::new(steps);
+        let mut out = [0u8; 258];
+        assert_eq!(s.exchange(&mut link, &[0x00, 0xA4], &mut out), Ok(258));
+        assert_eq!(out, rapdu);
+        assert_eq!(link.idx, steps.len());
+    }
+
+    #[test]
     fn isodep_rejects_empty_chained_block() {
         let mut s = session_fsc(5, 4);
         let steps: &[(&[u8], Result<&[u8], MockErr>)] = &[(&[0x02, 0x00], Ok(&[PCB_I_BLOCK | PCB_CHAINING]))];
