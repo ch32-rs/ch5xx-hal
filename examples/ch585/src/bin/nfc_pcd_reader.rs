@@ -38,8 +38,12 @@ hal::bind_interrupts!(struct Irqs {
     NFC => pcd::InterruptHandler;
 });
 
-/// Largest NDEF message read back from a tag (NTAG216 holds 868 bytes).
+/// Largest Type 4 Tag NDEF message read back.
 const NDEF_MAX: usize = 256;
+/// Largest Type 2 Tag data area scanned: an NTAG216's, 872 bytes (CC size byte `0x6D`).
+const T2T_AREA_MAX: usize = 872;
+// READ takes a one-byte page number: the last read must start below page 256.
+const _: () = assert!(4 + (T2T_AREA_MAX - 1) / 4 <= u8::MAX as usize);
 
 fn log_card(card: &Card) {
     info!(
@@ -63,8 +67,8 @@ fn dump_t2t(pcd: &mut Pcd<'_>) -> Result<(), pcd::Error> {
 
     // Read the data area 16 bytes at a time until the NDEF TLV is complete,
     // clamping the final read to the CC-advertised data boundary.
-    let area = (usize::from(cc[2]) * 8).min(NDEF_MAX + 8);
-    let mut mem = [0u8; NDEF_MAX + 16];
+    let area = (usize::from(cc[2]) * 8).min(T2T_AREA_MAX);
+    let mut mem = [0u8; T2T_AREA_MAX];
     let mut have = 0;
     let mut message: Option<(usize, usize)> = None;
     while have < area {
