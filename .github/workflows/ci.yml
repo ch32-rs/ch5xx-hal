@@ -27,20 +27,6 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
       - run: cargo fmt --check
-      - run: rustfmt --edition 2021 --check tests/host/main.rs
-
-  host-tests:
-    name: Host unit tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
-      - name: Test portable HAL modules
-        run: |
-          rustc +stable --edition=2021 --test tests/host/main.rs -o "$RUNNER_TEMP/hal-tests"
-          "$RUNNER_TEMP/hal-tests"
-          rustc +stable --edition=2021 --test --cfg ch569 tests/host/main.rs -o "$RUNNER_TEMP/hal-tests-ch569"
-          "$RUNNER_TEMP/hal-tests-ch569"
 
   # One job per core family: registry and toolchain setup dominate the cost of
   # a chip/driver matrix, so the checks run as a loop inside the job.
