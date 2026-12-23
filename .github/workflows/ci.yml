@@ -28,6 +28,18 @@ jobs:
           rustup default stable
       - run: cargo fmt --check
 
+  # Unit tests of the NFC protocol modules, built for the runner by their own crate.
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo test --manifest-path tests/host/Cargo.toml
+
   # One job per core family: registry and toolchain setup dominate the cost of
   # a chip/driver matrix, so the checks run as a loop inside the job.
   family:
