@@ -5,7 +5,6 @@
 // afterwards is a few 32x32 multiplications. Same approach as ch32-hal's `systick_time_scale`.
 
 /// `counts` counter ticks per `ticks` embassy ticks, in lowest terms.
-#[derive(Clone, Copy)]
 pub(crate) struct TimeScale {
     /// Counter to embassy ticks: x * ticks / counts, rounded down.
     to_ticks: Ratio,
@@ -31,12 +30,6 @@ impl TimeScale {
         self.to_ticks.apply(count, false)
     }
 
-    /// Counter ticks to embassy ticks, rounded up so a wait never comes back short.
-    #[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
-    pub(crate) fn ticks_from_counter_ceil(&self, count: u64) -> u64 {
-        self.to_ticks.apply(count, true)
-    }
-
     /// Embassy ticks to counter ticks, rounded up so an alarm never fires early.
     pub(crate) fn counter_from_ticks(&self, ticks: u64) -> u64 {
         // `u64::MAX` is embassy's "never"; keep it as "never".
@@ -53,7 +46,6 @@ impl TimeScale {
 /// plus `x * part / denominator`, which is below `x`. The latter comes from
 /// `reciprocal = floor(2^64 * part / denominator)`: the high half of `x * reciprocal` is the
 /// quotient or one less, and the exact remainder tells which.
-#[derive(Clone, Copy)]
 struct Ratio {
     whole: u64,
     /// Below `denominator` and at most the counter rate, so 32 bits are enough.
@@ -69,11 +61,39 @@ impl Ratio {
             whole,
             part: part as u32,
             denominator,
-            reciprocal: long_div(part, 0, denominator).0,
+            reciprocal: if part == 0 { 0 } else { long_div(part, 0, denominator).0 },
         }
     }
 
     fn apply(&self, x: u64, round_up: bool) -> u64 {
+        let fraction = self.fraction(x, round_up);
+        if self.whole == 0 {
+            return fraction;
+        }
+        match mul_wide(x, self.whole) {
+            (0, low) => low.saturating_add(fraction),
+            _ => u64::MAX,
+        }
+    }
+
+    fn fraction(&self, x: u64, round_up: bool) -> u64 {
+        // Integer ratios and small products need no reciprocal multiplication.
+        if self.part == 0 || x == 0 {
+            return 0;
+        }
+        if let (Ok(x), Ok(denominator)) = (u32::try_from(x), u32::try_from(self.denominator)) {
+            if let Some(product) = x.checked_mul(self.part) {
+                return u64::from(if round_up {
+                    product.div_ceil(denominator)
+                } else {
+                    product / denominator
+                });
+            }
+            if x % denominator == 0 {
+                // part < denominator, so this product fits in u32.
+                return u64::from(x / denominator * self.part);
+            }
+        }
         let mut fraction = mul_wide(x, self.reciprocal).0;
         // `x * part - fraction * denominator` is the remainder, or the remainder plus one
         // denominator: below 2^65, so its high word is 0 or 1.
@@ -90,13 +110,7 @@ impl Ratio {
         if round_up && remainder != 0 {
             fraction += 1;
         }
-        if self.whole == 0 {
-            return fraction;
-        }
-        match mul_wide(x, self.whole) {
-            (0, low) => low.saturating_add(fraction),
-            _ => u64::MAX,
-        }
+        fraction
     }
 }
 
@@ -116,6 +130,10 @@ fn mul_wide(a: u64, b: u64) -> (u64, u64) {
 /// Out of line so the several init-time uses share one copy.
 #[inline(never)]
 const fn long_div(high: u64, low: u64, divisor: u64) -> (u64, u64) {
+    if high == 0 && low <= u32::MAX as u64 && divisor <= u32::MAX as u64 {
+        let (low, divisor) = (low as u32, divisor as u32);
+        return ((low / divisor) as u64, (low % divisor) as u64);
+    }
     let (mut quotient, mut remainder) = (0u64, high);
     let mut bit = 64;
     while bit > 0 {
@@ -182,14 +200,14 @@ mod tests {
         for &hz in &clocks {
             for &tick_hz in &tick_rates {
                 let scale = TimeScale::new(hz, tick_hz);
-                let mut values = vec![0, 1, 2, hz as u64, tick_hz, u32::MAX as u64, u64::MAX - 1, u64::MAX];
-                for _ in 0..200 {
+                let edge_cases = [0, 1, 2, hz as u64, tick_hz, u32::MAX as u64, u64::MAX - 1, u64::MAX];
+                let random_values = (0..200).map(|_| {
                     seed ^= seed << 13;
                     seed ^= seed >> 7;
                     seed ^= seed << 17;
-                    values.push(seed >> (seed % 64));
-                }
-                for &x in &values {
+                    seed >> (seed % 64)
+                });
+                for x in edge_cases.into_iter().chain(random_values) {
                     assert_eq!(
                         scale.ticks_from_counter(x),
                         reference(x, tick_hz, hz as u64, false),

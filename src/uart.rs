@@ -1170,12 +1170,14 @@ fn configure<T: Instance, const REMAP: u8>(config: &Config, enable_tx: bool) -> 
     // The datasheet's reference clock is Fsys * 2 / DIV divided by 16 * DL.
     // Validate before touching the mux or resetting a working peripheral.
     let baud = config.baudrate;
-    let freq = T::frequency().0;
+    if baud == 0 {
+        return Err(ConfigError::BaudrateTooHigh);
+    }
     // A baud rate whose 8x overflows u32 is far above any Fsys / 8.
-    let denominator = match baud.checked_mul(8) {
-        Some(d) if d != 0 => d,
-        _ => return Err(ConfigError::BaudrateTooHigh),
+    let Some(denominator) = baud.checked_mul(8) else {
+        return Err(ConfigError::BaudrateTooHigh);
     };
+    let freq = T::frequency().0;
     // Round to nearest; split so `freq + denominator / 2` cannot overflow u32.
     let dl = freq / denominator + u32::from(freq % denominator >= denominator - denominator / 2);
     if dl == 0 {

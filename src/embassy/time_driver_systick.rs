@@ -52,6 +52,7 @@
 //! [`critical_section`].
 
 use super::reload_timer::{ReloadState, ReloadTimer};
+use super::time_scale::TimeScale;
 use crate::pac::SYSTICK;
 
 /// SysTick as seen by [`ReloadState`].
@@ -115,7 +116,7 @@ impl embassy_time_driver::Driver for Driver {
     // Out of line: with LTO the conversion would otherwise be copied into every `Instant::now()`.
     #[inline(never)]
     fn now(&self) -> u64 {
-        self.state.ticks_to_time(self.state.ticks(&self.timer))
+        self.state.now(&self.timer)
     }
 
     fn schedule_wake(&self, at: u64, waker: &core::task::Waker) {
@@ -157,7 +158,8 @@ pub unsafe fn init() {
     stk.cntl().write(|w| w.set_cntl(0));
     set_compare(<SystickTimer as ReloadTimer>::MAX_PERIOD - 1);
 
-    critical_section::with(|cs| DRIVER.state.reset::<SystickTimer>(cs, hz));
+    let scale = TimeScale::new(hz, embassy_time_driver::TICK_HZ);
+    critical_section::with(|cs| DRIVER.state.reset::<SystickTimer>(cs, scale));
 
     stk.ctlr().modify(|w| {
         #[cfg(systick_mode)]

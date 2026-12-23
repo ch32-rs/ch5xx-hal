@@ -12,6 +12,7 @@ use core::cell::{Cell, RefCell};
 use critical_section::CriticalSection;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::once_lock::OnceLock;
 use embassy_time_queue_utils::Queue;
 
 use super::time_scale::TimeScale;
@@ -51,7 +52,7 @@ pub(crate) trait ReloadTimer {
 /// The parts of a time driver that do not depend on which counter is used.
 pub(crate) struct ReloadState {
     /// Counter ticks <-> embassy ticks, set once by `reset`.
-    pub(crate) scale: Mutex<CriticalSectionRawMutex, Cell<TimeScale>>,
+    scale: OnceLock<TimeScale>,
     /// Counter value at the start of the current hardware period.
     ///
     /// Written only by the interrupt; read together with the counter under a
@@ -67,8 +68,7 @@ pub(crate) struct ReloadState {
 impl ReloadState {
     pub(crate) const fn new<T: ReloadTimer>() -> Self {
         Self {
-            // Replaced by `reset` before use.
-            scale: Mutex::new(Cell::new(TimeScale::new(1, embassy_time_driver::TICK_HZ))),
+            scale: OnceLock::new(),
             high: Mutex::new(Cell::new(0)),
             period: Mutex::new(Cell::new(T::MAX_PERIOD)),
             queue: Mutex::new(RefCell::new(Queue::new())),
@@ -85,33 +85,9 @@ impl ReloadState {
         self.high.borrow(cs).get() + (t.count() & T::MASK) as u64
     }
 
-    #[inline]
-    pub(crate) fn ticks<T: ReloadTimer>(&self, t: &T) -> u64 {
-        critical_section::with(|cs| self.ticks_locked(cs, t))
-    }
-
-    /// The scale is copied out so the multiplications run outside the critical section.
-    #[inline]
-    fn scale(&self) -> TimeScale {
-        critical_section::with(|cs| self.scale.borrow(cs).get())
-    }
-
-    /// Counter ticks → embassy ticks, rounding down.
-    ///
-    /// Rounds down so `now()` never reports a time it has not reached yet.
-    #[inline]
-    pub(crate) fn ticks_to_time(&self, ticks: u64) -> u64 {
+    pub(crate) fn now<T: ReloadTimer>(&self, t: &T) -> u64 {
+        let ticks = critical_section::with(|cs| self.ticks_locked(cs, t));
         self.scale().ticks_from_counter(ticks)
-    }
-
-    /// Embassy ticks → counter ticks, rounding up.
-    ///
-    /// Rounds up so an alarm is never armed before the instant it was asked
-    /// for, which would otherwise cost an extra interrupt. Saturates instead of
-    /// wrapping: a deadline so far out that it overflows is effectively "never".
-    #[inline]
-    pub(crate) fn time_to_ticks(&self, time: u64) -> u64 {
-        self.scale().counter_from_ticks(time)
     }
 
     /// Program the next interrupt for absolute counter tick `at`.
@@ -162,7 +138,7 @@ impl ReloadState {
     /// Add a waker for `at` and re-arm.
     pub(crate) fn schedule_wake<T: ReloadTimer>(&self, t: &T, at: u64, waker: &core::task::Waker) {
         // The queue works in counter ticks; convert once, at the boundary.
-        let ticks = self.time_to_ticks(at);
+        let ticks = self.scale().counter_from_ticks(at);
         critical_section::with(|cs| {
             self.queue.borrow(cs).borrow_mut().schedule_wake(ticks, waker);
 
@@ -174,11 +150,14 @@ impl ReloadState {
         });
     }
 
+    fn scale(&self) -> &TimeScale {
+        static DEFAULT_SCALE: TimeScale = TimeScale::new(1, embassy_time_driver::TICK_HZ);
+        self.scale.try_get().unwrap_or(&DEFAULT_SCALE)
+    }
+
     /// Record the configured rate and reset the timebase to zero.
-    pub(crate) fn reset<T: ReloadTimer>(&self, cs: CriticalSection, hz: u32) {
-        self.scale
-            .borrow(cs)
-            .set(TimeScale::new(hz, embassy_time_driver::TICK_HZ));
+    pub(crate) fn reset<T: ReloadTimer>(&self, cs: CriticalSection, scale: TimeScale) {
+        let _ = self.scale.init(scale);
         self.high.borrow(cs).set(0);
         self.period.borrow(cs).set(T::MAX_PERIOD);
     }

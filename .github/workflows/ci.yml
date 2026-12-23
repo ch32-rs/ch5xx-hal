@@ -27,6 +27,20 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
       - run: cargo fmt --check
+      - run: rustfmt --edition 2021 --check tests/host/main.rs
+
+  host-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Test portable HAL modules
+        run: |
+          rustc +stable --edition=2021 --test tests/host/main.rs -o "$RUNNER_TEMP/hal-tests"
+          "$RUNNER_TEMP/hal-tests"
+          rustc +stable --edition=2021 --test --cfg ch569 tests/host/main.rs -o "$RUNNER_TEMP/hal-tests-ch569"
+          "$RUNNER_TEMP/hal-tests-ch569"
 
   # One job per core family: registry and toolchain setup dominate the cost of
   # a chip/driver matrix, so the checks run as a loop inside the job.
@@ -61,21 +75,23 @@ jobs:
           rustup component add rust-src --toolchain nightly
           rustup target add ${{ matrix.target }} --toolchain stable
           rustup target add ${{ matrix.target }} --toolchain nightly
-      - name: Check the HAL
+      - name: Build the HAL
         run: |
           set -e
           for chip in ${{ matrix.chips }}; do
-            for driver in base systick tmr0 flash; do
-              # CH569's controller lives in SYS and is not modeled yet.
-              if [ "$chip/$driver" = ch569/flash ]; then continue; fi
+            for driver in base systick tmr0 tmr1 tmr2 tmr3 flash; do
+              # Skip peripheral instances absent from the selected PAC.
+              case "$chip/$driver" in
+                ch569/tmr3|ch569/flash|ch570/tmr[123]|ch572/tmr[123]) continue ;;
+              esac
               features="$chip,rt"
               case "$driver" in
-                systick) features="$features,embassy,time-driver-systick" ;;
-                tmr0)    features="$features,embassy,time-driver-tmr0" ;;
+                systick) features="$features,time-driver-systick" ;;
+                tmr*)    features="$features,time-driver-$driver" ;;
                 flash)   features="$features,flash" ;;
               esac
               echo "::group::$chip ($driver)"
-              cargo check --lib --target "${{ matrix.target }}" --no-default-features --features "$features"
+              cargo build --lib --target "${{ matrix.target }}" --no-default-features --features "$features"
               echo "::endgroup::"
             done
           done
@@ -95,6 +111,10 @@ jobs:
             ( cd examples/"$example" && cargo +nightly build --release --bins $features )
             echo "::endgroup::"
           done
+      - name: Build CH585 SysTick firmware
+        if: contains(matrix.examples, 'ch585')
+        working-directory: examples/ch585
+        run: cargo +nightly build --release --bin embassy_time
 
   msrv:
     name: MSRV 1.95
@@ -111,4 +131,6 @@ jobs:
       - name: Check
         run: |
           cargo check --lib --target riscv32imc-unknown-none-elf --no-default-features --features ch585,rt
+          cargo check --lib --target riscv32imc-unknown-none-elf --no-default-features --features ch585,rt,time-driver-systick
           cargo check --lib --target riscv32imac-unknown-none-elf --no-default-features --features ch582,rt
+          cargo check --lib --target riscv32imac-unknown-none-elf --no-default-features --features ch582,rt,time-driver-tmr0
