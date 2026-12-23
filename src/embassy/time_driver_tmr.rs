@@ -38,6 +38,7 @@
 //! — see [`super::reload_timer`].
 
 use super::reload_timer::{ReloadState, ReloadTimer};
+use super::time_scale::TimeScale;
 use crate::interrupt::InterruptExt;
 use crate::pac;
 
@@ -125,8 +126,10 @@ embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver {
 });
 
 impl embassy_time_driver::Driver for Driver {
+    // Out of line: with LTO the conversion would otherwise be copied into every `Instant::now()`.
+    #[inline(never)]
     fn now(&self) -> u64 {
-        self.state.ticks_to_time(self.state.ticks(&self.timer))
+        self.state.now(&self.timer)
     }
 
     fn schedule_wake(&self, at: u64, waker: &core::task::Waker) {
@@ -190,7 +193,8 @@ pub unsafe fn init() {
     tmr().int_flag().write(|w| w.set_if_cyc_end(true));
     tmr().inter_en().write(|w| w.set_ie_cyc_end(true));
 
-    critical_section::with(|cs| DRIVER.state.reset::<TmrTimer>(cs, hz));
+    let scale = TimeScale::new(hz, embassy_time_driver::TICK_HZ);
+    critical_section::with(|cs| DRIVER.state.reset::<TmrTimer>(cs, scale));
 
     // Release `ALL_CLEAR` and start counting. `MODE_IN` and the PWM/capture
     // fields keep their reset value (timer mode), so this write leaves them out.

@@ -37,25 +37,37 @@
 //! not divide the clock evenly loses sub-tick precision but never runs
 //! backwards.
 
+#[cfg(target_arch = "riscv32")]
 use crate::pac;
 
-// The shared reload state machine drives the TMR instances and the up-counter
-// SysTick. CH573's down-counter driver carries its own state, so it does not
-// pull these in (and would otherwise leave them as dead code).
+#[cfg(any(target_arch = "riscv32", test))]
+pub(crate) mod time_scale;
+
+// TMR and the up-counter SysTick share reload math. Host tests exercise the
+// arithmetic even on a chip whose SysTick counts down.
 #[cfg(any(
-    all(feature = "time-driver-systick", not(systick_downcounter)),
-    feature = "time-driver-tmr0",
-    feature = "time-driver-tmr1",
-    feature = "time-driver-tmr2",
-    feature = "time-driver-tmr3"
+    test,
+    all(
+        target_arch = "riscv32",
+        any(
+            all(feature = "time-driver-systick", not(systick_downcounter)),
+            feature = "time-driver-tmr0",
+            feature = "time-driver-tmr1",
+            feature = "time-driver-tmr2",
+            feature = "time-driver-tmr3"
+        )
+    )
 ))]
 mod reload_math;
-#[cfg(any(
-    all(feature = "time-driver-systick", not(systick_downcounter)),
-    feature = "time-driver-tmr0",
-    feature = "time-driver-tmr1",
-    feature = "time-driver-tmr2",
-    feature = "time-driver-tmr3"
+#[cfg(all(
+    target_arch = "riscv32",
+    any(
+        all(feature = "time-driver-systick", not(systick_downcounter)),
+        feature = "time-driver-tmr0",
+        feature = "time-driver-tmr1",
+        feature = "time-driver-tmr2",
+        feature = "time-driver-tmr3"
+    )
 ))]
 mod reload_timer;
 
@@ -105,11 +117,11 @@ compile_error!("time-driver-tmr3: this chip has no TMR3");
 
 // The V3A SysTick counts down, so the shared up-counter driver is wrong there.
 // Select the down-counter implementation from the capability cfg.
-#[cfg(all(feature = "time-driver-systick", systick_downcounter))]
+#[cfg(all(target_arch = "riscv32", feature = "time-driver-systick", systick_downcounter))]
 #[path = "time_driver_systick_v3a.rs"]
 pub mod time_driver_impl;
 
-#[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
+#[cfg(all(target_arch = "riscv32", feature = "time-driver-systick", not(systick_downcounter)))]
 #[path = "time_driver_systick.rs"]
 pub mod time_driver_impl;
 
@@ -117,6 +129,7 @@ pub mod time_driver_impl;
 // both kinds are enabled — that case is already reported by the `compile_error!`
 // above, and letting this module through too would bury it under `E0428`.
 #[cfg(all(
+    target_arch = "riscv32",
     not(feature = "time-driver-systick"),
     any(
         feature = "time-driver-tmr0",
@@ -142,6 +155,7 @@ pub mod time_driver_impl;
 /// Preemption additionally requires nesting to be enabled: `PFIC_CFGR.NESTCTRL`
 /// controls it and `CSR 0xBC1.NEST_LVL` bounds the depth. qingke-rt's V3C
 /// startup sets `NEST_LVL = 1`, i.e. one level.
+#[cfg(target_arch = "riscv32")]
 pub(crate) const TIME_DRIVER_PRIORITY: qingke::interrupt::Priority = qingke::interrupt::Priority::P8;
 
 /// Enable global interrupts and make them wake the core from `wfi`.
@@ -160,6 +174,7 @@ pub(crate) const TIME_DRIVER_PRIORITY: qingke::interrupt::Priority = qingke::int
 /// the same timer is 501.9 ms.
 ///
 /// Shared by both drivers; called from their `init`.
+#[cfg(target_arch = "riscv32")]
 pub(crate) fn enable_interrupts() {
     // `PFIC.sctlr()` also carries `SETEVENT` (bit 5), which the PAC marks as
     // write-only. A `modify()` would read that bit back and write it, so the

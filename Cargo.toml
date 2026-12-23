@@ -15,14 +15,12 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Generated PAC, published as its own repository until a crates.io release.
-ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677", features = ["rt"] }
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677" }
 
-# `unsafe-trust-wch-atomics`: qingke refuses to build whenever the target claims
-# byte atomics unless this is set. The CH5xx target JSON declares atomics (the
-# V3C core is RV32IMBC, with A), so the guard applies. NOTE: the atomics have not
-# been litmus-tested on CH585 — see the qingke guard's own warning.
-qingke = { version = "0.8.4", features = ["critical-section-impl", "unsafe-trust-wch-atomics"] }
-qingke-rt = { version = "0.8.4", optional = true }
+# The HAL uses QingKe's priority types and PFIC register definitions. QingKe
+# requires the opt-in on targets that advertise byte atomics; the HAL uses
+# portable-atomic for operations that need a critical-section fallback.
+qingke = { version = "0.8.4", features = ["unsafe-trust-wch-atomics"] }
 
 embedded-hal = "1.0"
 embedded-hal-async = { version = "1.0.0", optional = true }
@@ -51,6 +49,14 @@ embassy-usb-driver = { version = "0.2.2", optional = true }
 portable-atomic = { version = "1.11", features = ["critical-section"] }
 
 critical-section = "1.2.0"
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677", features = ["rt"] }
+qingke = { version = "0.8.4", features = ["critical-section-impl"] }
+qingke-rt = { version = "0.8.4", optional = true }
+
+[target.'cfg(not(target_arch = "riscv32"))'.dev-dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }
 
 [build-dependencies.proc-macro2]
 version = "1.0"

@@ -41,11 +41,13 @@ impl PeriodTicks {
         if frequency_hz == 0 || clock_hz == 0 {
             return Err(Error::InvalidPeriod);
         }
-        let ticks = (clock_hz as u64 + frequency_hz as u64 / 2) / frequency_hz as u64;
-        if ticks > MAX_PERIOD as u64 {
+        // Round to nearest; split so `clock_hz + frequency_hz / 2` cannot overflow u32.
+        let round_up = clock_hz % frequency_hz >= frequency_hz - frequency_hz / 2;
+        let ticks = clock_hz / frequency_hz + round_up as u32;
+        if ticks > MAX_PERIOD {
             return Err(Error::InvalidPeriod);
         }
-        Self::new(ticks as u32)
+        Self::new(ticks)
     }
 }
 

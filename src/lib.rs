@@ -14,7 +14,7 @@
 //! a single path with no peripheral prescalers: there is one frequency to
 //! report.
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![allow(static_mut_refs)]
 #![allow(unexpected_cfgs)]
 
@@ -28,7 +28,7 @@ extern crate portable_atomic as atomic;
 pub use ch5xx_metapac as pac;
 pub(crate) use embassy_hal_internal::{impl_peripheral, peripherals_definition, peripherals_struct};
 pub use embassy_hal_internal::{Peri, PeripheralType};
-#[cfg(feature = "rt")]
+#[cfg(all(feature = "rt", target_arch = "riscv32"))]
 pub use qingke_rt::{entry, interrupt};
 
 // Must come first: later modules use these macros.
@@ -102,7 +102,7 @@ pub mod flash;
 pub mod gpio;
 #[cfg(i2c_present)]
 pub mod i2c;
-#[cfg(any(power_sleep, power_sleep_ch59x))]
+#[cfg(all(target_arch = "riscv32", any(power_sleep, power_sleep_ch59x)))]
 pub mod power;
 #[cfg(any(pwmx_ch569, pwmx_ch572, pwmx_ch573, pwmx_ch585, pwmx_ch592))]
 pub mod pwm;
@@ -163,7 +163,7 @@ pub fn init(config: Config) -> Peripherals {
         // reads the frequency from `rcc::clocks()`, so it must run after the
         // calibration above. It also enables global interrupts: qingke-rt's V3C
         // startup leaves them clear, so after `init()` interrupts work.
-        #[cfg(feature = "embassy")]
+        #[cfg(all(feature = "embassy", target_arch = "riscv32"))]
         embassy::time_driver_impl::init();
     }
 
@@ -174,6 +174,7 @@ pub fn init(config: Config) -> Peripherals {
     p
 }
 
+#[cfg(target_arch = "riscv32")]
 #[macro_export]
 macro_rules! bind_interrupts {
     ($vis:vis struct $name:ident { $($irq:ident => $($handler:ty),*;)* }) => {

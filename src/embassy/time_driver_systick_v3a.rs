@@ -17,9 +17,10 @@ use core::cell::{Cell, RefCell};
 use critical_section::CriticalSection;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::once_lock::OnceLock;
 use embassy_time_queue_utils::Queue;
 
-use crate::atomic::{AtomicU32, Ordering};
+use super::time_scale::TimeScale;
 use crate::pac::SYSTICK;
 
 /// Longest span programmed into one reload period.
@@ -66,8 +67,8 @@ fn load_period(period: u64) {
 }
 
 struct State {
-    /// Configured nominal counter ticks per second.
-    hz: AtomicU32,
+    /// Counter ticks <-> embassy ticks, set once by `reset`.
+    scale: OnceLock<TimeScale>,
     /// Tick count at the instant the counter was last loaded.
     base: Mutex<CriticalSectionRawMutex, Cell<u64>>,
     /// Value last loaded into the counter.
@@ -78,7 +79,7 @@ struct State {
 impl State {
     const fn new() -> Self {
         Self {
-            hz: AtomicU32::new(1), // replaced by `reset` before use
+            scale: OnceLock::new(),
             base: Mutex::new(Cell::new(0)),
             period: Mutex::new(Cell::new(0)),
             queue: Mutex::new(RefCell::new(Queue::new())),
@@ -103,27 +104,6 @@ impl State {
             return base.wrapping_add(period).wrapping_add(1);
         }
         base.wrapping_add(period.wrapping_sub(count))
-    }
-
-    #[inline]
-    fn ticks(&self) -> u64 {
-        critical_section::with(|cs| self.ticks_locked(cs))
-    }
-
-    /// Counter ticks → embassy ticks, rounding down.
-    #[inline]
-    fn ticks_to_time(&self, ticks: u64) -> u64 {
-        let hz = self.hz.load(Ordering::Relaxed) as u64;
-        ticks / hz * embassy_time_driver::TICK_HZ + ticks % hz * embassy_time_driver::TICK_HZ / hz
-    }
-
-    /// Embassy ticks → counter ticks, rounding up.
-    #[inline]
-    fn time_to_ticks(&self, time: u64) -> u64 {
-        let hz = self.hz.load(Ordering::Relaxed) as u64;
-        let whole = (time / embassy_time_driver::TICK_HZ).saturating_mul(hz);
-        let frac = (time % embassy_time_driver::TICK_HZ * hz).div_ceil(embassy_time_driver::TICK_HZ);
-        whole.saturating_add(frac)
     }
 
     /// Load the next period for absolute counter tick `at`.
@@ -157,9 +137,14 @@ impl State {
         self.arm(cs, now, next);
     }
 
+    fn scale(&self) -> &TimeScale {
+        static DEFAULT_SCALE: TimeScale = TimeScale::new(1, embassy_time_driver::TICK_HZ);
+        self.scale.try_get().unwrap_or(&DEFAULT_SCALE)
+    }
+
     /// Record the configured rate and reset the timebase to zero.
-    fn reset(&self, cs: CriticalSection, hz: u32) {
-        self.hz.store(hz, Ordering::Relaxed);
+    fn reset(&self, cs: CriticalSection, scale: TimeScale) {
+        let _ = self.scale.init(scale);
         self.base.borrow(cs).set(0);
         self.period.borrow(cs).set(0);
     }
@@ -174,12 +159,15 @@ embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver {
 });
 
 impl embassy_time_driver::Driver for Driver {
+    // Out of line: with LTO the conversion would otherwise be copied into every `Instant::now()`.
+    #[inline(never)]
     fn now(&self) -> u64 {
-        self.state.ticks_to_time(self.state.ticks())
+        let ticks = critical_section::with(|cs| self.state.ticks_locked(cs));
+        self.state.scale().ticks_from_counter(ticks)
     }
 
     fn schedule_wake(&self, at: u64, waker: &core::task::Waker) {
-        let ticks = self.state.time_to_ticks(at);
+        let ticks = self.state.scale().counter_from_ticks(at);
         critical_section::with(|cs| {
             self.state.queue.borrow(cs).borrow_mut().schedule_wake(ticks, waker);
             self.state.trigger_alarm(cs);
@@ -214,6 +202,7 @@ pub unsafe fn init() {
     let hz = crate::rcc::clocks().sysclk.0;
     debug_assert!(hz != 0, "embassy time driver initialised before the clock");
 
+    let scale = TimeScale::new(hz, embassy_time_driver::TICK_HZ);
     let stk = &SYSTICK;
 
     // Stop before changing the count or reload value.
@@ -227,7 +216,7 @@ pub unsafe fn init() {
     });
 
     critical_section::with(|cs| {
-        DRIVER.state.reset(cs, hz);
+        DRIVER.state.reset(cs, scale);
         // Starts near the maximum possible counter value, so the first
         // zero-crossing is a full period away.
         DRIVER.state.arm(cs, 0, u64::MAX);

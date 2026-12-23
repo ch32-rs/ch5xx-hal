@@ -1169,7 +1169,7 @@ pub unsafe fn set_config(config: Config) -> Clocks {
 // WCH CH583EVT CH58x_sys.c SetSysClock. A single asm block prevents calls,
 // literal pools or compiler-generated flash accesses in the critical interval.
 // Every SAM window is fenced and closed; four nops follow the clock write.
-#[cfg(power_plan_ch58x)]
+#[cfg(all(power_plan_ch58x, target_arch = "riscv32"))]
 #[link_section = ".highcode"]
 #[inline(never)]
 unsafe fn ch58x_switch(clock: u32, flash: u32, pll: u32) {
@@ -1209,6 +1209,11 @@ unsafe fn ch58x_switch(clock: u32, flash: u32, pll: u32) {
         tmp = out(reg) _, count = out(reg) _,
         options(nostack),
     );
+}
+
+#[cfg(all(power_plan_ch58x, not(target_arch = "riscv32")))]
+unsafe fn ch58x_switch(_clock: u32, _flash: u32, _pll: u32) {
+    panic!("the clock switch requires a CH5xx target");
 }
 
 /// Reject configurations the clock tree cannot produce.
@@ -1311,7 +1316,7 @@ pub(crate) fn with_safe_access<R>(f: impl FnOnce() -> R) -> R {
         let sig = pac::SYSTEM_CONTROL.safe_access_sig();
         // The vendor safe-access sequences flush the instruction prefetch
         // around their shorter access windows.
-        #[cfg(any(ch572, ch573, ch592, power_plan_ch58x))]
+        #[cfg(all(target_arch = "riscv32", any(ch572, ch573, ch592, power_plan_ch58x)))]
         unsafe {
             core::arch::asm!("fence.i");
         }
@@ -1324,7 +1329,7 @@ pub(crate) fn with_safe_access<R>(f: impl FnOnce() -> R) -> R {
         sig.write(|w| w.0 = SAFE_ACCESS_SIG2);
         #[cfg(not(ch569))]
         sig.write(|w| w.set_safe_access_sig(SAFE_ACCESS_SIG2));
-        #[cfg(any(ch572, ch573, ch592, power_plan_ch58x))]
+        #[cfg(all(target_arch = "riscv32", any(ch572, ch573, ch592, power_plan_ch58x)))]
         unsafe {
             core::arch::asm!("fence.i");
         }
@@ -1333,7 +1338,7 @@ pub(crate) fn with_safe_access<R>(f: impl FnOnce() -> R) -> R {
         sig.write(|w| w.0 = SAFE_ACCESS_SIG0);
         #[cfg(not(ch569))]
         sig.write(|w| w.set_safe_access_sig(SAFE_ACCESS_SIG0));
-        #[cfg(any(ch572, ch573, ch592, power_plan_ch58x))]
+        #[cfg(all(target_arch = "riscv32", any(ch572, ch573, ch592, power_plan_ch58x)))]
         unsafe {
             core::arch::asm!("fence.i");
         }

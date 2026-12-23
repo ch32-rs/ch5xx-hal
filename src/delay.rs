@@ -64,7 +64,8 @@ static TICKS_PER_SEC: crate::atomic::AtomicU32 = crate::atomic::AtomicU32::new(c
 /// raw ticks.
 #[cfg(not(all(feature = "time-driver-systick", systick_downcounter)))]
 const fn ticks_per_us_q16(hz: u32) -> u32 {
-    ((((hz as u64) << 16) + 999_999) / 1_000_000) as u32
+    // ceil(hz * 2^16 / 10^6) = ceil(hz * 1024 / 15625), split so `rem * 1024` fits u32.
+    hz / 15_625 * 1024 + (hz % 15_625 * 1024 + 15_624) / 15_625
 }
 
 /// [`ticks_per_us_q16`] for the measured rate, so `delay_us` needs no division.
@@ -91,9 +92,8 @@ const CAL_COUNTS: u16 = 4096;
 #[cfg(not(delay_no_rtc))]
 const CAL_ROUNDS: usize = 5;
 
-/// RTC frequency, for turning counts into seconds.
 #[cfg(not(delay_no_rtc))]
-const RTC_HZ: u32 = 32_768;
+mod calibration;
 
 /// SysTick counts elapsed between two `CNTL` reads.
 ///
@@ -275,19 +275,24 @@ const GCD_US: u64 = gcd(embassy_time_driver::TICK_HZ, 1_000_000);
 impl Delay {
     /// Busy-wait for `ms` milliseconds.
     ///
-    /// Reads the timebase through `now()`; the ~tens-of-µs poll cost is
-    /// amortized over the wait and the deadline logic stays simple.
+    /// Reads the timebase through `now()`.
     pub fn delay_ms(&mut self, ms: u32) {
         let ticks = (ms as u64 * (embassy_time_driver::TICK_HZ / GCD_MS)).div_ceil(1_000 / GCD_MS);
         self.wait_ticks(ticks);
     }
 
     /// Wait for `ticks` driver ticks on the `now()` deadline.
+    #[cfg(target_arch = "riscv32")]
     fn wait_ticks(&mut self, ticks: u64) {
         let deadline = embassy_time_driver::now().saturating_add(ticks);
         while embassy_time_driver::now() < deadline {
             core::hint::spin_loop();
         }
+    }
+
+    #[cfg(not(target_arch = "riscv32"))]
+    fn wait_ticks(&mut self, _ticks: u64) {
+        panic!("the SysTick timebase requires a CH5xx target");
     }
 
     /// Busy-wait for `us` microseconds (up-counter dies).
@@ -399,11 +404,8 @@ unsafe fn calibrate() -> u32 {
         };
 
         let end = SYSTICK.cntl().read().cntl();
-        let ticks = elapsed_ticks(start, end) as u64;
-        let rtc_delta = rtc_delta as u64;
-
-        // ticks per second = ticks * RTC_HZ / rtc_delta
-        *sample = (ticks * RTC_HZ as u64 / rtc_delta) as u32;
+        let ticks = elapsed_ticks(start, end);
+        *sample = calibration::calibration_sample(ticks, rtc_delta);
     }
 
     samples.sort_unstable();
@@ -412,5 +414,18 @@ unsafe fn calibrate() -> u32 {
         crate::rcc::clocks().sysclk.0
     } else {
         hz
+    }
+}
+
+#[cfg(all(test, not(all(feature = "time-driver-systick", systick_downcounter))))]
+mod tests {
+    use super::ticks_per_us_q16;
+
+    #[test]
+    fn q16_delay_rate_matches_wide_round_up() {
+        for hz in [0, 1, 32_768, 5_333_333, 16_000_000, 78_000_000, 120_000_000, u32::MAX] {
+            let expected = (u64::from(hz) << 16).div_ceil(1_000_000);
+            assert_eq!(ticks_per_us_q16(hz), expected as u32);
+        }
     }
 }
