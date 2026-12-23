@@ -282,11 +282,17 @@ impl Delay {
     }
 
     /// Wait for `ticks` driver ticks on the `now()` deadline.
+    #[cfg(target_arch = "riscv32")]
     fn wait_ticks(&mut self, ticks: u64) {
         let deadline = embassy_time_driver::now().saturating_add(ticks);
         while embassy_time_driver::now() < deadline {
             core::hint::spin_loop();
         }
+    }
+
+    #[cfg(not(target_arch = "riscv32"))]
+    fn wait_ticks(&mut self, _ticks: u64) {
+        panic!("the SysTick timebase requires a CH5xx target");
     }
 
     /// Busy-wait for `us` microseconds (up-counter dies).
@@ -408,5 +414,18 @@ unsafe fn calibrate() -> u32 {
         crate::rcc::clocks().sysclk.0
     } else {
         hz
+    }
+}
+
+#[cfg(all(test, not(all(feature = "time-driver-systick", systick_downcounter))))]
+mod tests {
+    use super::ticks_per_us_q16;
+
+    #[test]
+    fn q16_delay_rate_matches_wide_round_up() {
+        for hz in [0, 1, 32_768, 5_333_333, 16_000_000, 78_000_000, 120_000_000, u32::MAX] {
+            let expected = (u64::from(hz) << 16).div_ceil(1_000_000);
+            assert_eq!(ticks_per_us_q16(hz), expected as u32);
+        }
     }
 }

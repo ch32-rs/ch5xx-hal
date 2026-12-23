@@ -28,6 +28,20 @@ jobs:
           rustup default stable
       - run: cargo fmt --check
 
+  host-tests:
+    name: HAL unit tests (host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch ch5xx-data
+        run: git clone --depth 1 https://github.com/ch32-rs/ch5xx-data.git ../ch5xx-data
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test the HAL crate
+        run: |
+          cargo +stable test --lib --no-default-features --features ch585,time-driver-systick
+          cargo +stable test --lib --no-default-features --features ch569,time-driver-systick
+
   # One job per core family: registry and toolchain setup dominate the cost of
   # a chip/driver matrix, so the checks run as a loop inside the job.
   family:

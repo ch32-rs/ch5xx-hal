@@ -1096,30 +1096,11 @@ fn fifo_count<T: Instance>() -> Result<u8, Error> {
 
 /// One millisecond from now, in system-clock cycles.
 fn deadline() -> u64 {
-    cycles() + u64::from(crate::rcc::clocks().sysclk.0) / 1000
+    crate::internal::cycles() + u64::from(crate::rcc::clocks().sysclk.0) / 1000
 }
 
 fn timed_out(deadline: u64) -> bool {
-    cycles().wrapping_sub(deadline) < (1 << 63)
-}
-
-fn cycles() -> u64 {
-    // The `riscv` crate is not a dependency, and the counter is only read here.
-    let mut high = 0u32;
-    let mut low = 0u32;
-    unsafe {
-        core::arch::asm!(
-            "1:",
-            "csrr {high}, 0xC80",
-            "csrr {low}, 0xC00",
-            "csrr {check}, 0xC80",
-            "bne {high}, {check}, 1b",
-            high = out(reg) high,
-            low = out(reg) low,
-            check = out(reg) _,
-        );
-    }
-    (u64::from(high) << 32) | u64::from(low)
+    crate::internal::cycles().wrapping_sub(deadline) < (1 << 63)
 }
 
 // --- instance and pins -----------------------------------------------------
