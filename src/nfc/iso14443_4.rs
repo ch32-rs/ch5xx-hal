@@ -320,6 +320,8 @@ impl SessionState {
                         tx_len = 2;
                         timeout = ext_timeout;
                     }
+                    // An R-block never carries an INF field (ISO/IEC 14443-4 §7.1.1.1).
+                    Block::R { .. } if n != 1 => return Err(L::err_protocol()),
                     Block::R { number, nak: false } if is_i_block && number != self.block_number => {
                         // The card never got our I-block: retransmit it.
                         if retries >= 2 {
@@ -752,6 +754,46 @@ mod tests {
         let mut out = [0u8; 16];
         assert_eq!(s.exchange(&mut link, &[0x00], &mut out), Err(MockErr::Timeout));
         assert_eq!(link.idx, steps.len());
+    }
+
+    /// Run `capdu` against `steps` and expect a protocol error that ends the session.
+    fn expect_protocol_error(fsci: u8, capdu: &[u8], steps: &[(&[u8], Result<&[u8], MockErr>)]) {
+        let mut s = session_fsc(fsci, 4);
+        let mut link = ScriptedLink::new(steps);
+        let mut out = [0u8; 16];
+        assert_eq!(s.exchange(&mut link, capdu, &mut out), Err(MockErr::Protocol));
+        assert_eq!(link.idx, steps.len());
+        assert_eq!(s.exchange(&mut link, capdu, &mut out), Err(MockErr::SessionInvalid));
+    }
+
+    #[test]
+    fn isodep_r_ack_with_inf_does_not_retransmit() {
+        // A mismatched R(ACK) would make the reader send the I-block again:
+        // directly, and after the recovery R(NAK).
+        expect_protocol_error(5, &[0xAA], &[(&[0x02, 0xAA], Ok(&[PCB_R_ACK | 1, 0x00]))]);
+        expect_protocol_error(
+            5,
+            &[0xAA],
+            &[
+                (&[0x02, 0xAA], Err(MockErr::Timeout)),
+                (&[PCB_R_NAK], Ok(&[PCB_R_ACK | 1, 0x00])),
+            ],
+        );
+    }
+
+    #[test]
+    fn isodep_r_ack_with_inf_does_not_advance_the_chain() {
+        // FSC = 16: 13 + 1 bytes. The R(ACK) has the right number.
+        let mut b0 = [0x11u8; 14];
+        b0[0] = PCB_I_BLOCK | PCB_CHAINING;
+        expect_protocol_error(0, &[0x11; 14], &[(&b0, Ok(&[PCB_R_ACK, 0x00]))]);
+    }
+
+    #[test]
+    fn isodep_r_nak_from_the_card_is_a_protocol_error() {
+        // A PICC never sends R(NAK), with or without trailing bytes.
+        expect_protocol_error(5, &[0xAA], &[(&[0x02, 0xAA], Ok(&[PCB_R_NAK]))]);
+        expect_protocol_error(5, &[0xAA], &[(&[0x02, 0xAA], Ok(&[PCB_R_NAK, 0x00]))]);
     }
 
     #[test]
