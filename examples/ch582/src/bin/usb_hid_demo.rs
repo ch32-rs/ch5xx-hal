@@ -1,7 +1,11 @@
 //! CH582 composite USB keyboard and mouse example using the `USB` peripheral.
-//! Build with `--features usb-hid`.
 //!
-//! The device repeatedly clicks the left mouse button and types "wch".
+//! Connect the host to the board's USB controller pins, not the debug probe.
+//! The driver is experimental; EP0 DMA can race a new SETUP packet.
+//!
+//! The device repeatedly clicks the left mouse button under the pointer and
+//! types "wch" into the focused host window, so it can disrupt an active
+//! desktop session while testing.
 
 #![no_std]
 #![no_main]
@@ -22,7 +26,7 @@ hal::bind_interrupts!(struct Irqs {
 });
 
 // The input report follows the boot keyboard layout: a modifier byte,
-//  a reserved byte and six keycodes.
+// a reserved byte and six keycodes.
 // The interface uses report protocol only.
 const KEYBOARD_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, // Generic Desktop

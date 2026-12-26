@@ -15,7 +15,7 @@ Embassy support.
 | --- | --- | --- |
 | CH585 | QingKe V3C | Board-tested |
 | CH592 | QingKe V3C | Board-tested; USBFS enumeration and I2C0 pending |
-| CH582 | QingKe V4A | Board-tested; USBFS CDC and compound HID verified on the first controller; second USB controller, RTC, TouchKey and sleep pending |
+| CH582 | QingKe V4A | Board-tested; USBFS CDC and composite HID verified on the first controller; second USB controller, RTC, TouchKey and sleep pending |
 | CH584 | QingKe V3C | Builds; no board validation |
 | CH583 | QingKe V4A | Builds; no board validation |
 | CH581 | QingKe V3C | Builds; no board validation |
