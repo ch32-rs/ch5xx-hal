@@ -61,7 +61,7 @@ jobs:
             target: riscv32imc-unknown-none-elf
           - family: V4A (CH582/583)
             chips: "ch582 ch583"
-            examples: "ch582"
+            examples: "ch582 ch582-clock-ladder"
             target: riscv32imac-unknown-none-elf
     steps:
       - uses: actions/checkout@v4
@@ -100,10 +100,9 @@ jobs:
           set -e
           for example in ${{ matrix.examples }}; do
             case "$example" in
-              # The async SPI and USB examples are behind `required-features`.
-              ch582) features="--features spi-async,usb-cdc,usb-hid" ;;
-              # `embassy_time_tmr` needs a TMR driver for the whole workspace.
+              # `embassy_time_tmr` needs a TMR time driver and `flash` needs the internal flash driver.
               ch585) features="--no-default-features --features time-driver-tmr0,flash" ;;
+              # `flash_identity` needs the internal flash driver.
               ch592) features="--features flash" ;;
               *) features="" ;;
             esac

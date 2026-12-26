@@ -3,7 +3,7 @@
 Rust HAL for WCH CH5xx BLE microcontrollers, with blocking APIs and optional
 Embassy support.
 
-[API docs](https://docs.rs/ch5xx-hal) · [CH585 examples](examples/ch585) · [CH592 examples](examples/ch592) · [CH582 examples](examples/ch582) · [CH569 examples](examples/ch569) · [register metadata](https://github.com/ch32-rs/ch5xx-data)
+[API docs](https://docs.rs/ch5xx-hal) · [CH585 examples](examples/ch585) · [CH592 examples](examples/ch592) · [CH582 examples](examples/ch582) · [CH582 clock ladder](examples/ch582-clock-ladder) · [CH569 examples](examples/ch569) · [register metadata](https://github.com/ch32-rs/ch5xx-data)
 
 > **Note**
 > Under development; the API may change. CH585, CH592, CH582 and CH569 are the
@@ -15,7 +15,7 @@ Embassy support.
 | --- | --- | --- |
 | CH585 | QingKe V3C | Board-tested |
 | CH592 | QingKe V3C | Board-tested; USBFS enumeration and I2C0 pending |
-| CH582 | QingKe V4A | Board-tested; USBFS CDC and compound HID verified on the first controller; second USB controller, RTC, TouchKey and sleep pending |
+| CH582 | QingKe V4A | Board-tested; USBFS CDC and composite HID verified on the first controller; second USB controller, RTC, TouchKey and sleep pending |
 | CH584 | QingKe V3C | Builds; no board validation |
 | CH583 | QingKe V4A | Builds; no board validation |
 | CH581 | QingKe V3C | Builds; no board validation |
