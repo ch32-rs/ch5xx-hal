@@ -61,7 +61,7 @@ jobs:
             target: riscv32imc-unknown-none-elf
           - family: V4A (CH582/583)
             chips: "ch582 ch583"
-            examples: "ch582"
+            examples: "ch582 ch582-clock-ladder"
             target: riscv32imac-unknown-none-elf
     steps:
       - uses: actions/checkout@v4

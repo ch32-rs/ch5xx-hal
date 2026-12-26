@@ -1,0 +1,24 @@
+[package]
+name = "ch582-clock-ladder"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Keep this package free of Embassy time drivers: clock_ladder changes Fsys at
+# runtime, and rcc::set_config() requires active timers to be stopped first.
+ch5xx-hal = { path = "../../", features = ["ch582", "rt", "memory-x"] }
+
+panic-halt = "1.0"
+qingke = "0.8.4"
+qingke-rt = "0.8.4"
+defmt = "1.0"
+defmt-rtt = "1.3"
+
+[profile.release]
+strip = false
+debug = 2
+lto = true
+opt-level = "s"
+
+[profile.dev]
+overflow-checks = false

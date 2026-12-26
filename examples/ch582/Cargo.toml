@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-# TMR3 leaves SysTick available to the bare-metal Delay and clock examples.
+# TMR3 leaves SysTick available to the bare-metal Delay examples.
 ch5xx-hal = { path = "../../", features = ["ch582", "rt", "memory-x", "time-driver-tmr3"] }
 
 panic-halt = "1.0"
