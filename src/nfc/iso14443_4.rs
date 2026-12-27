@@ -58,8 +58,9 @@ pub const fn fsdi_for(bytes: usize) -> u8 {
 /// ~302 us per unit). `FWI = 15` is RFU and treated as the default 4.
 pub const fn fwt_us(fwi: u8) -> u32 {
     let fwi = if fwi > 14 { 4 } else { fwi };
-    // 4096 / 13.56 MHz = 302.06 us.
-    ((4096u64 * 1_000_000 * (1u64 << fwi)) / 13_560_000) as u32 + 1
+    // 4096 / 13.56 MHz = 512000 / 1695 us = 302 + 110 / 1695 us, split so the
+    // scaled remainder stays in u32 up to FWI = 14.
+    (302 << fwi) + (110 << fwi) / 1695 + 1
 }
 
 /// Start-up frame guard time in microseconds for `SFGI` (0 means none).
@@ -494,6 +495,11 @@ mod tests {
         assert_eq!(fwt_us(15), fwt_us(4));
         assert_eq!(sfgt_us(0), 0);
         assert_eq!(sfgt_us(1), 605);
+        // Same as the exact 64-bit formula.
+        for fwi in 0..=14u8 {
+            let exact = (4096u64 * 1_000_000 * (1u64 << fwi)) / 13_560_000 + 1;
+            assert_eq!(u64::from(fwt_us(fwi)), exact, "FWI {fwi}");
+        }
     }
 
     #[test]

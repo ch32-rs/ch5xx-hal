@@ -116,8 +116,10 @@ pub fn unpack_rx(
 /// and clamped to `1..=0xFFFF` (`0` expires immediately on CH585 silicon).
 #[inline]
 pub(crate) const fn timeout_ticks_8fc(us: u32) -> u16 {
-    // 13.56 MHz / 8 = 1.695 ticks/us.
-    let t = (us as u64 * 13_560_000).div_ceil(8_000_000);
+    // 13.56 MHz / 8 = 339 / 200 ticks/us. Beyond 38_664 us the count passes
+    // 0xFFFF anyway, so clamping first keeps the product in u32.
+    let us = if us > 40_000 { 40_000 } else { us };
+    let t = (us * 339).div_ceil(200);
     if t > 0xFFFF {
         0xFFFF
     } else if t == 0 {
@@ -382,6 +384,12 @@ mod tests {
         assert_eq!(timeout_ticks_8fc(38_663), 65_534);
         assert_eq!(timeout_ticks_8fc(38_664), 0xFFFF);
         assert_eq!(timeout_ticks_8fc(1_000_000), 0xFFFF);
+        assert_eq!(timeout_ticks_8fc(u32::MAX), 0xFFFF);
+        // Same as the exact 64-bit formula.
+        for us in (0..=100_000).chain([u32::MAX - 1, u32::MAX]) {
+            let exact = (u64::from(us) * 13_560_000).div_ceil(8_000_000).clamp(1, 0xFFFF);
+            assert_eq!(u64::from(timeout_ticks_8fc(us)), exact, "{us} us");
+        }
     }
 
     #[test]
