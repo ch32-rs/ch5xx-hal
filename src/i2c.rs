@@ -171,7 +171,8 @@ fn timing(input: Hertz, frequency: Hertz, duty: Duty) -> Result<Timing, ConfigEr
     };
     // Vendor formula: CCR = Fsys / (speed * factor), with a floor of 4 in
     // standard mode and 1 in fast mode.
-    let mut ccr = u64::from(input.0) / (u64::from(frequency.0) * factor);
+    // At most 400 kHz * 25, so u32 holds the divisor.
+    let mut ccr = input.0 / (frequency.0 * factor);
     ccr = ccr.max(if fast { 1 } else { 4 });
     if ccr > 0x0fff {
         return Err(ConfigError::Frequency);
@@ -1217,30 +1218,11 @@ fn check_address(address: u8) -> Result<(), Error> {
 
 /// One millisecond from now, in system-clock cycles.
 fn deadline() -> u64 {
-    cycles() + u64::from(crate::rcc::clocks().sysclk.0) / 1000
+    crate::internal::cycles() + u64::from(crate::rcc::clocks().sysclk.0) / 1000
 }
 
 fn timed_out(deadline: u64) -> bool {
-    cycles().wrapping_sub(deadline) < (1 << 63)
-}
-
-fn cycles() -> u64 {
-    // The `riscv` crate is not a dependency, and the counter is only read here.
-    let mut high = 0u32;
-    let mut low = 0u32;
-    unsafe {
-        core::arch::asm!(
-            "1:",
-            "csrr {high}, 0xC80",
-            "csrr {low}, 0xC00",
-            "csrr {check}, 0xC80",
-            "bne {high}, {check}, 1b",
-            high = out(reg) high,
-            low = out(reg) low,
-            check = out(reg) _,
-        );
-    }
-    (u64::from(high) << 32) | u64::from(low)
+    crate::internal::cycles().wrapping_sub(deadline) < (1 << 63)
 }
 
 // --- instance and pins -----------------------------------------------------

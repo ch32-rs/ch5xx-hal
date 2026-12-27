@@ -1,8 +1,7 @@
 //! Exercise the interrupt-driven SPI0 path and its local DMA engine on CH582.
 //!
 //! Connect PA14 (MOSI) to PA15 (MISO). SCK is PA13; no chip select is used.
-//! The bus requests 1 MHz from
-//! the 6.4 MHz default clock. Build with `--features spi-async`.
+//! The bus requests 1 MHz from the 6.4 MHz default clock.
 //!
 //! The first two checks use the interrupt path for full-duplex transfers in mode
 //! 0 and mode 3. The half-duplex DMA receive and transmit checks each exceed

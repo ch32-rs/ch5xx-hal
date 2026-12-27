@@ -13,6 +13,10 @@
 //! measurement of delay accuracy: the delay and its SysTick delta both use the
 //! same calibration. Runtime transitions remain under investigation.
 //!
+//! This example lives in its own package without an Embassy time driver:
+//! changing Fsys at runtime requires active timers to be stopped, and the TMR3
+//! time driver assumes the startup clock.
+//!
 //! ```console
 //! PROBE_RS_PROBE=1a86:8010:2FC48F06B4A8 cargo run --release --bin clock_ladder
 //! ```

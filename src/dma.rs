@@ -36,6 +36,7 @@ pub enum RunMode {
 #[inline]
 pub(crate) fn fence() {
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    #[cfg(target_arch = "riscv32")]
     unsafe {
         core::arch::asm!("fence iorw, iorw", options(nostack, preserves_flags));
     }

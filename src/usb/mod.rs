@@ -34,8 +34,10 @@
 //! experimental: masking CPU interrupts does not prevent a new SETUP from
 //! DMA-writing EP0 while software copies a previous packet. An old IN response
 //! can overwrite that SETUP; safe packet handoff is unresolved.
-//! CH585 control and CDC bulk transfers have been run on a board; CH582 and
-//! CH583 have not been hardware-tested. USBHS is a different peripheral.
+//! Board tests have covered control and CDC bulk transfers on CH585, and
+//! control, CDC bulk and HID interrupt transfers on the CH582 first controller.
+//! CH583 and the CH582 second controller have not been hardware-tested. USBHS
+//! is a different peripheral.
 
 mod buffer;
 mod events;

@@ -672,7 +672,7 @@ const PORT_INTERRUPT_PRIORITY: qingke::interrupt::Priority = qingke::interrupt::
 /// Both port vectors. `qingke-rt` needs a literal name, so the handlers are thin
 /// wrappers over the one port dispatcher. The attribute is the runtime crate's
 /// `#[interrupt]`, which the HAL re-exports.
-#[cfg(feature = "embassy")]
+#[cfg(all(feature = "embassy", target_arch = "riscv32"))]
 mod irq {
     #[cfg(not(gpio_single_irq))]
     use super::{on_port, Port};
@@ -925,7 +925,7 @@ impl_half_word!(PaIntMode, PaIntIf, PaIntEn);
 #[cfg(all(gpio_port_b, not(gpio_single_irq)))]
 impl_half_word!(PbIntMode, PbIntIf, PbIntEn);
 
-#[cfg(all(feature = "embassy", not(gpio_single_irq)))]
+#[cfg(all(feature = "embassy", target_arch = "riscv32", not(gpio_single_irq)))]
 fn on_port(port: Port) {
     // Only pins this driver armed. A flag left set by something else must not
     // turn its enable bit back off. Enable and flag are read once each.
@@ -952,7 +952,7 @@ static LINE_WAKERS: [AtomicWaker; 8] = [const { AtomicWaker::new() }; 8];
 
 /// One `GPIO` vector for both ports on CH565/CH569; same handshake as
 /// [`on_port`].
-#[cfg(all(feature = "embassy", gpio_single_irq))]
+#[cfg(all(feature = "embassy", target_arch = "riscv32", gpio_single_irq))]
 fn on_gpio_irq() {
     let gpio = pac::GPIO;
     let fired = gpio.int_enable().read().0 & gpio.int_flag().read().0;

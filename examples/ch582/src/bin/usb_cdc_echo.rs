@@ -1,4 +1,5 @@
-//! CH582 USB CDC echo. Build with `--features usb-cdc`.
+//! CH582 USB CDC echo.
+//!
 //! Connect the host to the board's USB controller pins, not the debug probe.
 //! The driver is experimental; EP0 DMA can race a new SETUP packet.
 

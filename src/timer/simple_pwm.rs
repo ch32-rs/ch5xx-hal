@@ -100,6 +100,29 @@ impl<T: Instance> embedded_hal::pwm::SetDutyCycle for SimplePwm<'_, T> {
         u16::MAX
     }
     fn set_duty_cycle(&mut self, duty: u16) -> Result<(), Error> {
-        self.set_duty((self.inner.period.get() as u64 * duty as u64 / u16::MAX as u64) as u32)
+        self.set_duty(duty_ticks(self.inner.period.get(), duty))
+    }
+}
+
+#[inline]
+fn duty_ticks(period: u32, duty: u16) -> u32 {
+    // floor(period * duty / 65535). The remainder times duty fits in u32.
+    let max = u32::from(u16::MAX);
+    let duty = u32::from(duty);
+    period / max * duty + period % max * duty / max
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duty_ticks_matches_wide_division() {
+        for period in [2, 1000, 65534, 65535, 65536, super::super::MAX_PERIOD] {
+            for duty in 0..=u16::MAX {
+                let expected = u64::from(period) * u64::from(duty) / u64::from(u16::MAX);
+                assert_eq!(duty_ticks(period, duty), expected as u32);
+            }
+        }
     }
 }
