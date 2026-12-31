@@ -15,7 +15,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Generated PAC, published as its own repository until a crates.io release.
-ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677" }
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "3b9fb5a" }
 
 # The HAL uses QingKe's priority types and PFIC register definitions. QingKe
 # requires the opt-in on targets that advertise byte atomics; the HAL uses
@@ -51,7 +51,7 @@ portable-atomic = { version = "1.11", features = ["critical-section"] }
 critical-section = "1.2.0"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677", features = ["rt"] }
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "3b9fb5a", features = ["rt"] }
 qingke = { version = "0.8.4", features = ["critical-section-impl"] }
 qingke-rt = { version = "0.8.4", optional = true }
 
@@ -65,7 +65,7 @@ version = "1.0"
 version = "1.0"
 
 [build-dependencies]
-ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "9a36677", default-features = false, features = [
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "3b9fb5a", default-features = false, features = [
     "metadata",
 ] }
 

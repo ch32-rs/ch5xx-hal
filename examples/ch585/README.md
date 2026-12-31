@@ -61,3 +61,5 @@ cargo build --release --bins --no-default-features --features time-driver-tmr0
 | `usbhs_cdc_echo` | High-speed CDC ACM device on PB13/PB12 |
 | `usb_endpoints` | Vendor-class full-speed device that exercises endpoints 1 to 7: three echo pairs and a pattern source |
 | `usbhs_endpoints` | The same endpoint coverage on the high-speed block |
+| `nfc_picc_t2t` | NFC-A card emulation: an NTAG215-compatible Type 2 Tag with an NDEF URL that phones read and write; prints written NDEF records (`--features highcode`) |
+| `nfc_pcd_reader` | NFC-A reader: wakes and selects cards, prints ATQA/UID/SAK, reads Type 2 Tag NDEF, and opens ISO-DEP sessions for Type 4 Tag NDEF, EMV PPSE, or Calypso (`--features highcode`) |
