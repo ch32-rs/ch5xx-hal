@@ -335,6 +335,29 @@ fn main() {
     if register_version_opt(&chip_name, "usb").as_deref() == Some("ch583") {
         println!("cargo:rustc-cfg=usb_ch583");
     }
+    // CH573 carries the CH583 device layout without endpoints 5-7 and without
+    // the second instance.
+    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch573") {
+        println!("cargo:rustc-cfg=usb_ch573");
+    }
+    // CH573's DMA address registers keep only the low 14 bits, so every engine
+    // reaches one 16 KB block of SRAM: the last 16 KB (datasheet 17.3,
+    // `R16_UEPn_DMA`; the timer, SPI and ADC registers carry the same note).
+    let dma_window = if register_version_opt(&chip_name, "usb").as_deref() == Some("ch573") {
+        let (base, size) = sram_region(&chip_name);
+        Some((base + size - 0x4000, base + size))
+    } else {
+        None
+    };
+    if dma_window.is_some() {
+        println!("cargo:rustc-cfg=dma_window");
+    }
+    // Endpoints 5-7 have their own DMA registers and a shared enable register.
+    if register_has_register(&chip_name, "usb", "UEP567_MOD")
+        || register_has_register(&chip_name, "usbfs", "UEP567_MOD")
+    {
+        println!("cargo:rustc-cfg=usb_ep567");
+    }
     // USBHS has a separate controller, PHY and device interrupt.
     if register_version_opt(&chip_name, "usbhs").as_deref() == Some("ch585") {
         println!("cargo:rustc-cfg=usbhs_ch585");
@@ -497,6 +520,13 @@ fn main() {
         crate::peripherals_definition!(#(#singleton_tokens,)* #(#pin_tokens),*);
         crate::peripherals_struct!(#(#singleton_tokens,)* #(#pin_tokens),*);
     });
+    if let Some((start, end)) = dma_window {
+        g.extend(quote! {
+            /// SRAM range every DMA engine can address, exclusive end.
+            pub const DMA_WINDOW_START: usize = #start;
+            pub const DMA_WINDOW_END: usize = #end;
+        });
+    }
 
     // Interrupt declarations go into their own file: `interrupt_mod!` expands
     // to `pub mod interrupt`, whose methods name `crate::interrupt`, which does
@@ -639,6 +669,30 @@ fn has_data_flash(chip: &str) -> bool {
     let path = data_root().join(format!("chips/{}.yaml", chip.to_ascii_uppercase()));
     let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("reading {}: {err}", path.display()));
     text.lines().any(|line| line.trim() == "- name: DATAFLASH")
+}
+
+/// `(address, size)` of the chip's `SRAM` region, from the chip YAML.
+fn sram_region(chip: &str) -> (usize, usize) {
+    let path = data_root().join(format!("chips/{}.yaml", chip.to_ascii_uppercase()));
+    let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("reading {}: {err}", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.trim() == "- name: SRAM")
+        .unwrap_or_else(|| panic!("{chip} has no SRAM region"));
+    let field = |name: &str| -> usize {
+        let value = lines[start + 1..]
+            .iter()
+            .map(|line| line.trim())
+            .take_while(|line| !line.starts_with("- name:"))
+            .find_map(|line| line.strip_prefix(name))
+            .unwrap_or_else(|| panic!("{chip} SRAM has no `{name}`"));
+        match value.strip_suffix('K') {
+            Some(kib) => kib.trim().parse::<usize>().unwrap() * 1024,
+            None => usize::from_str_radix(value.trim().trim_start_matches("0x"), 16).unwrap(),
+        }
+    };
+    (field("address: "), field("size: "))
 }
 
 /// `(instance name, block)` for every peripheral whose name starts with

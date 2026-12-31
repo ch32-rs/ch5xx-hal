@@ -855,7 +855,7 @@ mod xrom_raw {
 #[cfg(any(pll_312, ch572))]
 const FLASH_SCK_BIT: u8 = 1 << 4;
 
-#[cfg(not(any(ch569, ch592, power_plan_ch58x)))]
+#[cfg(not(any(ch569, ch573, ch592, power_plan_ch58x)))]
 pub unsafe fn set_config(config: Config) -> Clocks {
     validate(&config);
 
@@ -882,14 +882,10 @@ pub unsafe fn set_config(config: Config) -> Clocks {
     #[cfg(clk_cfg_osc32m)]
     let pll_gate_diss = before.osc32m_sel() != osc32m_sel;
 
-    // CH573 resets with the PLL powered down; selecting it before it locks
-    // wedges the core. WCH spins 2000*2 nops after power-up in `SetSysClock`.
-    #[cfg(any(ch572, ch573))]
+    #[cfg(ch572)]
     let pll_was_off = !pac::SYS.hfck_pwr_ctrl().read().clk_pll_pon();
 
-    // Power the oscillators this configuration needs. Reset powers the ones
-    // this tree uses, except for the CH573 PLL, so this usually only
-    // re-asserts bits that are already set.
+    // The PLL may be off at reset.
     with_safe_access(|| {
         pac::SYS.hfck_pwr_ctrl().modify(|w| {
             match config.osc {
@@ -905,7 +901,7 @@ pub unsafe fn set_config(config: Config) -> Clocks {
         });
     });
 
-    #[cfg(any(ch572, ch573))]
+    #[cfg(ch572)]
     if pll_was_off && matches!(config.sys, Sys::Pll(_)) {
         for _ in 0..4000 {
             core::hint::spin_loop();
@@ -940,11 +936,6 @@ pub unsafe fn set_config(config: Config) -> Clocks {
         Sys::Pll(_) => (0x07, false),
         Sys::Divided(div) if div < 8 => (0x51, false),
         _ => (0x57, false),
-    };
-    #[cfg(ch573)]
-    let flash_cfg = match config.sys {
-        Sys::Pll(_) => 0x53,
-        _ => 0x51,
     };
     #[cfg(ch572)]
     let flash_cfg = match config.sys {
@@ -1004,10 +995,6 @@ pub unsafe fn set_config(config: Config) -> Clocks {
             w.set_pll_gate_time(false);
         });
     });
-
-    // CH573's `SetSysClock` writes the timing byte after the clock switch.
-    #[cfg(ch573)]
-    with_safe_access(|| pac::FLASHROM.cfg().write_value(flash_cfg));
 
     // The oscillator multiplexer needs 1 us to settle after OSC32M_SEL changes
     // (datasheet 6.3). No timer is available at this point, so spin a fixed
@@ -1116,7 +1103,7 @@ pub unsafe fn set_config(config: Config) -> Clocks {
     Clocks { sysclk }
 }
 
-/// Apply `config` to the hardware and update [`clocks`], on CH582/CH583.
+/// Apply `config` to the hardware and update [`clocks`], on CH573/CH582/CH583.
 ///
 /// The switch executes entirely in SRAM, including the flash timing update.
 /// With `rt`, the chip feature enables qingke-rt's `highcode` relocation.
@@ -1129,21 +1116,28 @@ pub unsafe fn set_config(config: Config) -> Clocks {
 /// The requirements on clock-dependent peripheral state described above apply.
 /// Interrupts must not access flash through NMI or other unmaskable exceptions
 /// during the switch. The external crystal must already be running.
-#[cfg(power_plan_ch58x)]
+#[cfg(any(ch573, power_plan_ch58x))]
 pub unsafe fn set_config(config: Config) -> Clocks {
     validate(&config);
     let sysclk = config.sysclk();
     let (sys_mod, div, flash_cfg) = match config.sys {
         Sys::Direct => unreachable!("validate rejects Direct on CH58x"),
         Sys::Divided(div) => (0, div, 0x51),
+        #[cfg(ch573)]
+        Sys::Pll(div) => (1, div, 0x53),
+        #[cfg(power_plan_ch58x)]
         Sys::Pll(div) => (1, div, if div == 6 { 0x02 } else { 0x52 }),
     };
 
     // Catch a missing SRAM linker placement even with a custom runtime. This
     // cannot prove that a custom startup copied the section's contents.
-    let addr = ch58x_switch as *const () as usize;
+    let addr = switch_from_ram as *const () as usize;
+    #[cfg(ch573)]
+    let ram_start = 0x2000_3800;
+    #[cfg(power_plan_ch58x)]
+    let ram_start = 0x2000_0000;
     assert!(
-        (0x2000_0000..0x2000_8000).contains(&addr),
+        (ram_start..0x2000_8000).contains(&addr),
         "rcc: .highcode must execute from SRAM"
     );
 
@@ -1156,7 +1150,7 @@ pub unsafe fn set_config(config: Config) -> Clocks {
     // Keep interrupts masked across the *whole* sequence. No Rust or PAC
     // helper is called from the SRAM function, even in an unoptimized build.
     critical_section::with(|_| {
-        ch58x_switch((sys_mod << 6) | (u32::from(div) & 0x1f), flash_cfg, sys_mod);
+        switch_from_ram((sys_mod << 6) | (u32::from(div) & 0x1f), flash_cfg, sys_mod);
     });
 
     let after = pac::SYS.clk_cfg().read();
@@ -1166,13 +1160,13 @@ pub unsafe fn set_config(config: Config) -> Clocks {
     Clocks { sysclk }
 }
 
-// WCH CH583EVT CH58x_sys.c SetSysClock. A single asm block prevents calls,
+// CH573EVT and CH583EVT SetSysClock. A single asm block prevents calls,
 // literal pools or compiler-generated flash accesses in the critical interval.
 // Every SAM window is fenced and closed; four nops follow the clock write.
-#[cfg(all(power_plan_ch58x, target_arch = "riscv32"))]
+#[cfg(all(any(ch573, power_plan_ch58x), target_arch = "riscv32"))]
 #[link_section = ".highcode"]
 #[inline(never)]
-unsafe fn ch58x_switch(clock: u32, flash: u32, pll: u32) {
+unsafe fn switch_from_ram(clock: u32, flash: u32, pll: u32) {
     core::arch::asm!(
         "li {base}, 0x40001000",
         "li {sig1}, 0x57",
@@ -1201,9 +1195,13 @@ unsafe fn ch58x_switch(clock: u32, flash: u32, pll: u32) {
         "sb zero, 64({base})", "fence.i",
         "fence.i", "sb {sig1}, 64({base})", "sb {sig2}, 64({base})", "fence.i",
         "addi {tmp}, {base}, 2047", "sb {flash}, 8({tmp})", "sb zero, 64({base})", "fence.i",
+        // Only CH58x sets PLL_CONFIG bit 7 after switching.
+        ".if {ch58x}",
         "fence.i", "sb {sig1}, 64({base})", "sb {sig2}, 64({base})", "fence.i",
         "lbu {tmp}, 75({base})", "ori {tmp}, {tmp}, 128", "sb {tmp}, 75({base})",
         "sb zero, 64({base})", "fence.i",
+        ".endif",
+        ch58x = const cfg!(power_plan_ch58x) as u8,
         clock = in(reg) clock, flash = in(reg) flash, pll = in(reg) pll,
         base = out(reg) _, sig1 = out(reg) _, sig2 = out(reg) _,
         tmp = out(reg) _, count = out(reg) _,
@@ -1211,8 +1209,8 @@ unsafe fn ch58x_switch(clock: u32, flash: u32, pll: u32) {
     );
 }
 
-#[cfg(all(power_plan_ch58x, not(target_arch = "riscv32")))]
-unsafe fn ch58x_switch(_clock: u32, _flash: u32, _pll: u32) {
+#[cfg(all(any(ch573, power_plan_ch58x), not(target_arch = "riscv32")))]
+unsafe fn switch_from_ram(_clock: u32, _flash: u32, _pll: u32) {
     panic!("the clock switch requires a CH5xx target");
 }
 

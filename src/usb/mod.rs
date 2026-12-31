@@ -1,53 +1,15 @@
-//! USB full-speed device.
-//!
-//! CH585's USBFS is the WCH device controller, not the STM32 endpoint-table
-//! peripheral. Each endpoint has its own DMA address, length and handshake
-//! register, and the controller reads and writes the buffer in SRAM itself.
-//! Buffers are 4-byte aligned. The DMA register takes the low 17 bits of the
-//! address on CH581/CH584/CH585 (128 KiB SRAM) and the low 16 bits on the
-//! smaller-SRAM dies, which is how the vendor code programs it.
-//!
-//! On CH585 and CH592, the driver covers endpoints 0 to 7. Endpoint 4 has no
-//! DMA address of its own; its single-direction buffer follows endpoint 0's.
-//! It also ignores `AUTO_TOG` (the bit reads back zero), so the handler advances
-//! its data toggles by hand. Endpoints 5 to 7 are enabled through `UEP567_MOD`
-//! and have their own DMA registers. The host port is not implemented.
-//!
-//! `INT_BUSY` makes the serial engine answer NAK while a transfer completion is
-//! pending. The handler NAKs the endpoint before clearing that flag, and a read
-//! or write re-arms ACK when it starts. This does not establish exclusive CPU
-//! ownership of the shared EP0 buffer; see the limitation below.
-//!
-//! A received packet only counts when `U_TOG_OK` says the data toggle matched
-//! (datasheet §17.2: a packet whose toggle does not match is discarded). A
-//! mismatched OUT packet is dropped without disturbing the queued read, so a
-//! host retransmission cannot be mistaken for new data.
-//!
-//! Endpoint 0 toggles are manual: a SETUP leaves both at DATA1, each data packet
-//! flips its direction, and the status stage stays DATA1. The other endpoints
-//! use `AUTO_TOG` on CH585 and CH592, except endpoint 4, whose toggles the
-//! handler advances. CH582 and CH583 use software toggles for endpoints 1–3.
-//!
-//! CH585 and CH592 use endpoints 0 to 7. CH582 and CH583 currently expose
-//! only endpoints 0 to 3, with software toggles for non-control transfers.
-//! Both controllers are supported on CH582 and CH583. The USB driver is
-//! experimental: masking CPU interrupts does not prevent a new SETUP from
-//! DMA-writing EP0 while software copies a previous packet. An old IN response
-//! can overwrite that SETUP; safe packet handoff is unresolved.
-//! Board tests have covered control and CDC bulk transfers on CH585, and
-//! control, CDC bulk and HID interrupt transfers on the CH582 first controller.
-//! CH583 and the CH582 second controller have not been hardware-tested. USBHS
-//! is a different peripheral.
+//! Experimental USB full-speed device driver.
+//! Masking CPU interrupts cannot prevent SETUP DMA from racing an EP0 copy.
+//! An outstanding IN response can overwrite a new SETUP packet.
 
 mod buffer;
 mod events;
 
-use core::cell::UnsafeCell;
 use core::future::poll_fn;
 use core::marker::PhantomData;
 use core::task::Poll;
 
-use buffer::{Buffer, Ep0Buffers};
+use buffer::{Buffer, Buffers};
 use embassy_sync::waitqueue::AtomicWaker;
 use embassy_usb_driver as driver;
 use embassy_usb_driver::{
@@ -214,17 +176,18 @@ enum Response {
     Stall = 0b11,
 }
 
-#[cfg(not(usb_ch583))]
+#[cfg(not(any(usb_ch583, usb_ch573)))]
 const EP_COUNT: usize = 8;
-// Only endpoints 1–3 have documented automatic-toggle support on CH583.
-#[cfg(usb_ch583)]
+// CH573 documents automatic toggling on endpoints 1-3 but has no endpoints
+// 5-7, so it is exposed like CH583.
+#[cfg(any(usb_ch583, usb_ch573))]
 const EP_COUNT: usize = 4;
 /// Largest packet this driver accepts. The length registers are 7 bits.
 const MAX_PACKET: usize = 64;
 
 const NEW_AW: AtomicWaker = AtomicWaker::new();
 
-/// Bookkeeping and DMA storage belonging to one controller.
+/// Bookkeeping belonging to one controller.
 #[doc(hidden)]
 pub struct State {
     allocated: [AtomicBool; EP_COUNT],
@@ -240,8 +203,6 @@ pub struct State {
     irq_reset: AtomicBool,
     irq_suspend: AtomicBool,
     irq_resume: AtomicBool,
-    ep0_buffers: UnsafeCell<Ep0Buffers>,
-    ep_buffer: UnsafeCell<[Buffer; 7]>,
 }
 
 // Each controller is exclusively owned; endpoint allocation prevents two
@@ -264,22 +225,23 @@ impl State {
             irq_reset: AtomicBool::new(false),
             irq_suspend: AtomicBool::new(false),
             irq_resume: AtomicBool::new(false),
-            ep0_buffers: UnsafeCell::new(Ep0Buffers {
-                control: Buffer::new(),
-                ep4: Buffer::new(),
-            }),
-            ep_buffer: UnsafeCell::new([const { Buffer::new() }; 7]),
         }
     }
 }
 
 static USB_STATE: State = State::new();
+// CH573's SIE keeps only the low 14 bits of a buffer address, so the packet
+// buffers go in a section the link script places inside that 16 KB window.
+#[cfg_attr(all(target_arch = "riscv32", dma_window), link_section = ".dma_buffer")]
+static USB_BUFFERS: Buffers = Buffers::new();
+#[cfg(usb_ch583)]
+static USB2_BUFFERS: Buffers = Buffers::new();
+
 #[cfg(usb_ch583)]
 static USB2_STATE: State = State::new();
 
 fn buffer<T: Instance>(index: usize, _direction: Direction) -> &'static mut Buffer {
-    let state = T::state();
-    unsafe { buffer::buffer(state.ep0_buffers.get(), state.ep_buffer.get(), index) }
+    unsafe { &mut *T::buffers().slot(index) }
 }
 
 /// USB full-speed device driver.
@@ -915,9 +877,14 @@ macro_rules! modify_ctrl {
             2 => ep2_ctrl!($regs).modify(|$w| $body),
             3 => ep3_ctrl!($regs).modify(|$w| $body),
             4 => $regs.uep4_ctrl().modify(|$w| $body),
+            #[cfg(usb_ep567)]
             5 => $regs.uep5_ctrl().modify(|$w| $body),
+            #[cfg(usb_ep567)]
             6 => $regs.uep6_ctrl().modify(|$w| $body),
+            #[cfg(usb_ep567)]
             _ => $regs.uep7_ctrl().modify(|$w| $body),
+            #[cfg(not(usb_ep567))]
+            _ => unreachable!(),
         }
     };
 }
@@ -945,18 +912,23 @@ macro_rules! read_ctrl {
                 let $w = $regs.uep4_ctrl().read();
                 $body
             }
+            #[cfg(usb_ep567)]
             5 => {
                 let $w = $regs.uep5_ctrl().read();
                 $body
             }
+            #[cfg(usb_ep567)]
             6 => {
                 let $w = $regs.uep6_ctrl().read();
                 $body
             }
+            #[cfg(usb_ep567)]
             _ => {
                 let $w = $regs.uep7_ctrl().read();
                 $body
             }
+            #[cfg(not(usb_ep567))]
+            _ => unreachable!(),
         }
     };
 }
@@ -1014,9 +986,14 @@ fn set_tx_len<T: Instance>(index: usize, len: u8) {
         2 => uep2_t_len!(regs).write(|w| w.set_uep2_t_len(len)),
         3 => uep3_t_len!(regs).write(|w| set_uep3_t_len_field!(w, len)),
         4 => regs.uep4_t_len().write(|w| w.set_uep4_t_len(len)),
+        #[cfg(usb_ep567)]
         5 => regs.uep5_t_len().write(|w| w.set_uep5_t_len(len)),
+        #[cfg(usb_ep567)]
         6 => regs.uep6_t_len().write(|w| w.set_uep6_t_len(len)),
+        #[cfg(usb_ep567)]
         _ => regs.uep7_t_len().write(|w| w.set_uep7_t_len(len)),
+        #[cfg(not(usb_ep567))]
+        _ => unreachable!(),
     }
 }
 
@@ -1044,18 +1021,23 @@ fn enable_in<T: Instance>(index: usize) {
                 w.set_uep4_tx_en(true);
             });
         }
+        #[cfg(usb_ep567)]
         5 => {
             regs.uep5_dma().write(|w| w.set_uep5_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep5_tx_en(true));
         }
+        #[cfg(usb_ep567)]
         6 => {
             regs.uep6_dma().write(|w| w.set_uep6_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep6_tx_en(true));
         }
+        #[cfg(usb_ep567)]
         _ => {
             regs.uep7_dma().write(|w| w.set_uep7_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep7_tx_en(true));
         }
+        #[cfg(not(usb_ep567))]
+        _ => unreachable!(),
     }
     // Endpoint 4 does not implement the automatic toggle: `UEP4_CTRL.AUTO_TOG`
     // writes are dropped and read back as zero. Its toggle starts at DATA0 and
@@ -1092,18 +1074,23 @@ fn enable_out<T: Instance>(index: usize) {
                 w.set_uep4_rx_en(true);
             });
         }
+        #[cfg(usb_ep567)]
         5 => {
             regs.uep5_dma().write(|w| w.set_uep5_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep5_rx_en(true));
         }
+        #[cfg(usb_ep567)]
         6 => {
             regs.uep6_dma().write(|w| w.set_uep6_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep6_rx_en(true));
         }
+        #[cfg(usb_ep567)]
         _ => {
             regs.uep7_dma().write(|w| w.set_uep7_dma(dma));
             regs.uep567_mod().modify(|w| w.set_uep7_rx_en(true));
         }
+        #[cfg(not(usb_ep567))]
+        _ => unreachable!(),
     }
     // See the note in `enable_in`: endpoint 4 toggles by hand.
     if index == 4 || cfg!(usb_ch583) {
@@ -1140,7 +1127,7 @@ mod sealed {
 
     #[cfg(any(usbfs_ch585, usbfs_ch572))]
     pub type Regs = pac::usbfs::Usbfs;
-    #[cfg(any(usb_ch592, usb_ch583))]
+    #[cfg(any(usb_ch592, usb_ch583, usb_ch573))]
     pub type Regs = pac::usb::Usb;
 
     pub trait Instance {
@@ -1148,6 +1135,7 @@ mod sealed {
 
         fn regs() -> Regs;
         fn state() -> &'static super::State;
+        fn buffers() -> &'static super::Buffers;
         fn set_pins(enabled: bool);
 
         fn enable_clock() {
@@ -1172,6 +1160,10 @@ impl sealed::Instance for peripherals::USBFS {
 
     fn state() -> &'static State {
         &USB_STATE
+    }
+
+    fn buffers() -> &'static Buffers {
+        &USB_BUFFERS
     }
 
     fn set_pins(enabled: bool) {
@@ -1212,6 +1204,10 @@ impl sealed::Instance for peripherals::USB {
         &USB_STATE
     }
 
+    fn buffers() -> &'static Buffers {
+        &USB_BUFFERS
+    }
+
     fn set_pins(enabled: bool) {
         critical_section::with(|_| {
             pac::SYS.pin_analog_ie().modify(|w| {
@@ -1225,6 +1221,37 @@ impl sealed::Instance for peripherals::USB {
 #[cfg(usb_ch592)]
 impl Instance for peripherals::USB {}
 
+// CH573 has one USB block: the CH583 device layout, endpoints 0-3 plus the
+// single endpoint 4.
+#[cfg(usb_ch573)]
+impl sealed::Instance for peripherals::USB {
+    type Interrupt = interrupt::typelevel::USB;
+
+    fn regs() -> pac::usb::Usb {
+        pac::USB
+    }
+
+    fn state() -> &'static State {
+        &USB_STATE
+    }
+
+    fn buffers() -> &'static Buffers {
+        &USB_BUFFERS
+    }
+
+    fn set_pins(enabled: bool) {
+        critical_section::with(|_| {
+            pac::SYS.pin_analog_ie().modify(|w| {
+                w.set_pin_usb_ie(enabled);
+                w.set_pin_usb_dp_pu(enabled);
+            })
+        });
+    }
+}
+
+#[cfg(usb_ch573)]
+impl Instance for peripherals::USB {}
+
 #[cfg(usb_ch583)]
 impl sealed::Instance for peripherals::USB {
     type Interrupt = interrupt::typelevel::USB;
@@ -1235,6 +1262,10 @@ impl sealed::Instance for peripherals::USB {
 
     fn state() -> &'static State {
         &USB_STATE
+    }
+
+    fn buffers() -> &'static Buffers {
+        &USB_BUFFERS
     }
 
     fn set_pins(enabled: bool) {
@@ -1260,6 +1291,10 @@ impl sealed::Instance for peripherals::USB2 {
 
     fn state() -> &'static State {
         &USB2_STATE
+    }
+
+    fn buffers() -> &'static Buffers {
+        &USB2_BUFFERS
     }
 
     fn enable_clock() {
@@ -1291,8 +1326,9 @@ mod tests {
         let first = <peripherals::USB as sealed::Instance>::state();
         let second = <peripherals::USB2 as sealed::Instance>::state();
         assert!(!core::ptr::eq(first, second));
-        assert_ne!(first.ep0_buffers.get(), second.ep0_buffers.get());
-        assert_ne!(first.ep_buffer.get(), second.ep_buffer.get());
+        let first_buffers = <peripherals::USB as sealed::Instance>::buffers();
+        let second_buffers = <peripherals::USB2 as sealed::Instance>::buffers();
+        assert!(!core::ptr::eq(first_buffers, second_buffers));
         assert!(!core::ptr::eq(&first.bus_waker, &second.bus_waker));
         assert!(!core::ptr::eq(&first.ep_in_wakers[0], &second.ep_in_wakers[0]));
         assert!(!core::ptr::eq(&first.ep_out_wakers[0], &second.ep_out_wakers[0]));
@@ -1315,19 +1351,12 @@ mod tests {
     fn ep4_single_direction_uses_first_packet_after_ep0() {
         #[cfg(any(usbfs_ch585, usbfs_ch572))]
         type Usb = peripherals::USBFS;
-        #[cfg(usb_ch592)]
+        #[cfg(any(usb_ch592, usb_ch573))]
         type Usb = peripherals::USB;
         let ep0 = buffer::<Usb>(0, Direction::Out) as *mut Buffer as usize;
         let ep4_in = buffer::<Usb>(4, Direction::In) as *mut Buffer as usize;
         let ep4_out = buffer::<Usb>(4, Direction::Out) as *mut Buffer as usize;
         assert_eq!(ep4_in, ep0 + MAX_PACKET);
         assert_eq!(ep4_out, ep4_in);
-    }
-
-    #[test]
-    fn ep0_and_ep4_dma_layout_is_preserved() {
-        assert_eq!(core::mem::align_of::<Ep0Buffers>(), 4);
-        assert_eq!(core::mem::offset_of!(Ep0Buffers, ep4), MAX_PACKET);
-        assert_eq!(core::mem::size_of::<Ep0Buffers>(), 2 * MAX_PACKET);
     }
 }

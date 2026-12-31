@@ -1,10 +1,10 @@
-//! Checked peripheral-local DMA descriptors, independent of MMIO.
-//!
-//! Every CH5xx DMA engine stores a 17-bit SRAM offset rather than a bus
-//! address (18-bit on CH569), so a descriptor is a `[start, end)` byte range
-//! below the 128 KiB SRAM window. The window is the same for the timer, SPI,
-//! ADC and LED engines; only the transfer unit and the peripheral-side
-//! behaviour differ.
+//! Validate DMA byte ranges against the SRAM reachable by each peripheral.
+
+/// SRAM range this chip's DMA engines can reach.
+#[cfg(dma_window)]
+const WINDOW: core::ops::Range<usize> = crate::_generated::DMA_WINDOW_START..crate::_generated::DMA_WINDOW_END;
+#[cfg(not(any(ch569, dma_window)))]
+const WINDOW: core::ops::Range<usize> = 0x2000_0000..0x2002_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -24,7 +24,7 @@ pub struct Descriptor {
     pub(crate) end: u32,
 }
 impl Descriptor {
-    /// CH585 SRAM window; address bits 14/15/16 were independently probed.
+    /// Construct a word transfer within the DMA window.
     /// Exclusive END itself must be representable, so the top word is reserved.
     ///
     /// `words` is in 32-bit timer words, the unit of the timer DMA engine.
@@ -52,13 +52,18 @@ impl Descriptor {
         #[cfg(ch569)]
         let in_sram = (address >= 0x2000_0000 && end <= 0x2000_4000) || (address >= 0x2002_0000 && end <= 0x2003_8000);
         #[cfg(not(ch569))]
-        let in_sram = address >= 0x2000_0000 && end < 0x2002_0000;
+        let in_sram = address >= WINDOW.start && end < WINDOW.end;
         if !in_sram {
             return Err(Error::Address);
         }
+        // DMA_NOW counts from the start of the addressable window on CH573.
+        #[cfg(dma_window)]
+        let base = WINDOW.start;
+        #[cfg(not(dma_window))]
+        let base = 0x2000_0000;
         Ok(Self {
-            start: (address - 0x2000_0000) as u32,
-            end: (end - 0x2000_0000) as u32,
+            start: (address - base) as u32,
+            end: (end - base) as u32,
         })
     }
 
@@ -75,9 +80,15 @@ impl Descriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(dma_window)]
+    const BASE: usize = 0x2000_4000;
+    #[cfg(not(dma_window))]
+    const BASE: usize = 0x2000_0000;
+
     #[test]
     fn descriptors() {
-        assert_eq!(Descriptor::new(0x2000_0010, 8).unwrap().words(), 8);
+        assert_eq!(Descriptor::new(BASE + 0x10, 8).unwrap().words(), 8);
         assert_eq!(Descriptor::new(0x2000_0000, 0), Err(Error::Empty));
         assert_eq!(Descriptor::new(0x2000_0001, 1), Err(Error::Unaligned));
         assert_eq!(Descriptor::new(0x1fff_fffc, 1), Err(Error::Address));
@@ -87,25 +98,37 @@ mod tests {
     }
     #[test]
     fn byte_descriptors() {
-        let d = Descriptor::bytes(0x2000_0010, 13).unwrap();
-        assert_eq!(d.start, 0x10);
-        assert_eq!(d.end, 0x1d);
+        let d = Descriptor::bytes(BASE + 0x10, 13).unwrap();
+        assert_eq!(d.start as usize, 0x10);
+        assert_eq!(d.end as usize, 0x1d);
         assert_eq!(d.len(), 13);
         assert_eq!(Descriptor::bytes(0x2000_0000, 0), Err(Error::Empty));
         assert_eq!(Descriptor::bytes(0x2000_0001, 1), Err(Error::Unaligned));
         assert_eq!(Descriptor::bytes(0x2001_fffc, 4), Err(Error::Address));
         assert_eq!(Descriptor::bytes(usize::MAX - 3, 8), Err(Error::Length));
     }
+    #[cfg(dma_window)]
+    #[test]
+    fn ch573_dma_offsets_match_register_readback() {
+        let d = Descriptor::new(0x2000_7c00, 16).unwrap();
+        assert_eq!((d.start, d.end), (0x3c00, 0x3c40));
+        assert_eq!(Descriptor::bytes(0x2000_7c00, 96).unwrap().end, 0x3c60);
+    }
+
     #[cfg(not(ch569))]
     #[test]
     fn complete_sram_boundary_sweep() {
+        let limit = if cfg!(dma_window) { 0x2000_8000 } else { 0x2002_0000 };
         for offset in (0..0x20000).step_by(4) {
             let address = 0x2000_0000 + offset;
-            assert_eq!(Descriptor::new(address, 1).is_ok(), offset + 4 < 0x20000);
-            if offset + 8 < 0x20000 {
+            assert_eq!(
+                Descriptor::new(address, 1).is_ok(),
+                address >= BASE && address + 4 < limit
+            );
+            if address >= BASE && address + 8 < limit {
                 let d = Descriptor::new(address, 2).unwrap();
-                assert_eq!(d.start as usize, offset);
-                assert_eq!(d.end as usize, offset + 8);
+                assert_eq!(d.start as usize, address - BASE);
+                assert_eq!(d.end as usize, address - BASE + 8);
             }
         }
     }

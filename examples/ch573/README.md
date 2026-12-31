@@ -30,8 +30,9 @@ cargo run --release --bin bringup --no-default-features
 | `spi_loopback` | SPI0 in both clock modes, two bit rates, in-place transfer | PA14 to PA15 |
 | `pwm_measure` | PWM5 period and duty sampled back through a GPIO input | PA13 to PA15 |
 | `embassy_time` | Embassy timebase on the V3A SysTick or on TMR0 | see below |
+| `usb_cdc_echo` | CDC ACM echo with `PING`/`PATTERN` commands (USB device) | USB-C connector |
 
-`embassy_time` needs a time driver feature; the crate defaults to
+`embassy_time` and `usb_cdc_echo` need a time driver feature; the crate defaults to
 `time-driver-systick`:
 
 ```console
@@ -43,7 +44,18 @@ Use `--no-default-features` for the other examples to keep SysTick available
 for `Delay` and enable the PLL check in `bringup`. Build `embassy_time` on
 its own when selecting a TMR because `timer_counter` needs all four timers.
 
+## USB CDC
+
+Connect the USB-C data port on PB11 (D+) and PB10 (D−). The example runs the
+system PLL at 60 MHz and uses the 48 MHz USB clock. Wait for the host to
+enumerate the device. Send `PING` in one packet for `PONG`, or `PATTERN 16`
+for the bytes 0x00 through 0x0f. Other packets echo unchanged.
+
 ## Clocks
+
+Clock changes run from SRAM while flash timing is updated. The HAL enables
+`qingke-rt/highcode` automatically with `ch573` and `rt`. Custom runtimes must
+copy `.highcode` into executable SRAM before calling `init`.
 
 The RTC advances one calendar second every 32,768 ticks. The default LSI can
 run at 20–48 kHz before calibration. `measured_sysclk()` scales the measured
@@ -61,3 +73,30 @@ nominal `Fsys`. Absolute accuracy requires an external reference.
   check the PWM5 waveform on PA13.
 - Remove loopback jumpers for the GPIO and PWM register checks. Power-cycle
   between SPI and PWM tests if SPI0 still owns PA13 after a debugger reset.
+
+## DMA window (CH573 only)
+
+The CH573/CH571 DMA engines keep only the low 14 bits of a buffer address, so
+they reach one 16 KB block: the last 16 KB of SRAM, `0x2000_4000..0x2000_7FFF`
+(datasheet 17.3 for `UEPn_DMA`, the same note for the timer/SPI/ADC address
+registers; revision note V1.10 states the DMA registers support only the last
+16 KB of RAM). The HAL links the USB packet buffers into a `.dma_buffer`
+section; `build.rs` pins that section to the top 1 KB of SRAM, moves
+`_stack_start` below it, and fails the build if the section leaves the window
+or outgrows the reservation.
+
+Copy the linker fragment from `build.rs` when using DMA. Timer, SPI and ADC
+descriptors reject buffers outside the window. The section is `NOLOAD`, so
+initialize storage on every boot before taking the buffer.
+
+```rust
+use ch5xx_hal::dma::StaticSampleBuffer;
+use core::mem::MaybeUninit;
+
+#[link_section = ".dma_buffer"]
+static mut SAMPLES: MaybeUninit<StaticSampleBuffer<256>> = MaybeUninit::uninit();
+
+// SAFETY: run once at startup before sharing the buffer or starting DMA.
+let storage = unsafe { &mut *core::ptr::addr_of_mut!(SAMPLES) };
+let samples = storage.write(StaticSampleBuffer::new([0; 256])).take().unwrap();
+```
