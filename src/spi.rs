@@ -754,8 +754,7 @@ impl<'a, 'd, T: DmaInstance, M: Mode> DmaTransfer<'a, 'd, T, M> {
             return 0;
         };
         let now = T::regs().dma_now().read().dma_now() as u32 & 0x0001_ffff;
-        // `DMA_NOW` is the absolute SRAM offset, so this already counts every
-        // completed chunk.
+        // Both offsets use the same DMA window, so the difference includes earlier chunks.
         let done = now.saturating_sub(descriptor.start) as usize;
         done.min(descriptor.len())
     }
