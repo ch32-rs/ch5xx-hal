@@ -1,7 +1,7 @@
 //! Read the factory MAC address and unique ID through the flash engine.
 //!
 //! ```console
-//! PROBE_RS_PROBE=1a86:8010:7E238F0602BE cargo run --release --bin flash_identity --features flash
+//! cargo run --release --bin flash_identity --features flash
 //! ```
 
 #![no_std]
