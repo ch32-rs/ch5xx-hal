@@ -81,3 +81,27 @@ instances at compile time.
   by the same `cargo run` that flashes.
 - A `+b` target feature traps on this die; the crate builds with no extra
   target features.
+
+## I2C diagnostics
+
+For software I2C, wire PA12 to SCL and PA13 to SDA with 4.7 kΩ pull-ups to
+3.3 V. This leaves PB15 and PB14 available for two-wire debug. The OLED demo
+expects a 128×64 panel at 0x3C and writes one page at a time.
+
+```console
+cargo build --release --bin i2c_soft_scan
+cargo build --release --bin i2c_soft_oled
+```
+
+For hardware I2C, `debug_toggle` temporarily disables two-wire debug on a PB4
+press, scans PB15 (SCL) and PB14 (SDA), then restores debug. Use external
+pull-ups. Probe access may be interrupted. LED2 on PA4 reports the scan while
+debug is disabled. Four pulses indicate completion and errors blink their
+numeric code, so check the saved log to distinguish an overrun.
+
+| Log byte | Meaning |
+| --- | --- |
+| `0x01`, `0x03` | Scan started, debug restored |
+| `0x20 \| (SCL << 1) \| SDA` | Initial levels, both high at `0x23` |
+| `0x80 \| address` | Address acknowledged |
+| `0x40 \| code` | Bus (1), arbitration loss (2), NACK (3), overrun (4), timeout (5) |

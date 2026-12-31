@@ -46,6 +46,7 @@ use embassy_sync::waitqueue::AtomicWaker;
 use embedded_hal::i2c::{NoAcknowledgeSource, Operation};
 
 use crate::gpio::{Flex, Pin, Pull};
+pub use crate::i2c_error::Error;
 #[cfg(feature = "embassy")]
 use crate::interrupt::typelevel::Interrupt;
 #[cfg(feature = "embassy")]
@@ -53,26 +54,6 @@ use crate::mode::Async;
 use crate::mode::{Blocking, Mode};
 use crate::time::Hertz;
 use crate::{interrupt, pac, peripherals, Peri};
-
-/// Errors a master transfer can return.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[non_exhaustive]
-pub enum Error {
-    /// `STAR1.BERR`: a misplaced START or STOP on the bus.
-    Bus,
-    /// `STAR1.ARLO`: another master won the bus.
-    ArbitrationLoss,
-    /// `STAR1.AF`: the addressed device, or a written byte, was not acknowledged.
-    NoAcknowledge(NoAcknowledgeSource),
-    /// `STAR1.OVR`: a byte arrived before the previous one was read.
-    Overrun,
-    /// The bus did not reach the expected state within one millisecond.
-    Timeout,
-    /// The address is wider than 7 bits.
-    Address,
-    /// A read operation was empty, so there is no byte to NACK.
-    ZeroLength,
-}
 
 /// Why a constructor refused the configuration.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,20 +63,6 @@ pub enum ConfigError {
     Clock,
     /// The requested rate is zero or above 400 kHz.
     Frequency,
-}
-
-impl embedded_hal::i2c::Error for Error {
-    fn kind(&self) -> embedded_hal::i2c::ErrorKind {
-        use embedded_hal::i2c::ErrorKind;
-        match self {
-            Error::Bus => ErrorKind::Bus,
-            Error::ArbitrationLoss => ErrorKind::ArbitrationLoss,
-            Error::NoAcknowledge(source) => ErrorKind::NoAcknowledge(*source),
-            Error::Overrun => ErrorKind::Overrun,
-            Error::Timeout => ErrorKind::Other,
-            Error::Address | Error::ZeroLength => ErrorKind::Other,
-        }
-    }
 }
 
 /// SCL duty in fast mode. Standard mode ignores it and always divides by two.
