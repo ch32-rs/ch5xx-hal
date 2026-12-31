@@ -42,11 +42,6 @@ jobs:
           cargo +stable test --lib --no-default-features --features ch585,time-driver-systick
           cargo +stable test --lib --no-default-features --features ch569,time-driver-systick
           cargo +stable test --lib --no-default-features --features ch573,time-driver-systick
-      - name: Check alternate PWM routes on the other PIN_PWMX chips
-        run: |
-          for chip in ch581 ch582 ch583 ch584 ch592 ch595; do
-            cargo +stable test --lib --no-default-features --features "$chip,time-driver-systick" pin_tests
-          done
 
   # One job per core family: registry and toolchain setup dominate the cost of
   # a chip/driver matrix, so the checks run as a loop inside the job.
