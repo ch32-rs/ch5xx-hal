@@ -4,13 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-default = ["time-driver-systick"]
-time-driver-systick = ["ch5xx-hal/time-driver-systick"]
-time-driver-tmr0 = ["ch5xx-hal/time-driver-tmr0"]
-time-driver-tmr1 = ["ch5xx-hal/time-driver-tmr1"]
-time-driver-tmr2 = ["ch5xx-hal/time-driver-tmr2"]
-time-driver-tmr3 = ["ch5xx-hal/time-driver-tmr3"]
-
+# sleep_wake runs without an Embassy time driver.
+default = ["ch5xx-hal/time-driver-systick"]
 flash = ["ch5xx-hal/flash"]
 
 [[bin]]

@@ -48,7 +48,7 @@ let the firmware compare what came back.
 Build for a TMR timebase without editing the manifest:
 
 ```console
-cargo build --release --bin embassy_time --no-default-features --features time-driver-tmr1
+cargo build --release --bin embassy_time --no-default-features --features ch5xx-hal/time-driver-tmr1
 ```
 
 All four TMR instances work as Embassy timebases, including TMR0/TMR3, whose

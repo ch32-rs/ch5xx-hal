@@ -22,12 +22,8 @@ editing the manifest:
 cargo run --release --bin embassy_time_tmr --no-default-features --features time-driver-tmr0
 ```
 
-`embassy_time_tmr` intentionally rejects SysTick, so a default `--bins` build
-fails its feature guard. Build all binaries with a TMR driver instead:
-
-```console
-cargo build --release --bins --no-default-features --features time-driver-tmr0
-```
+Both timer examples also build with the default SysTick driver. A TMR driver
+leaves SysTick free for blocking delays.
 
 ## Binaries
 
@@ -42,7 +38,7 @@ cargo build --release --bins --no-default-features --features time-driver-tmr0
 | `uart_echo` | Async UART3 echo on PA4/PA5 at 115200 8N1, mirrored to RTT |
 | `clk_set` | Boot at `HSI_PLL_24MHZ` and report clock state |
 | `embassy_time` | Two tasks using the SysTick time driver |
-| `embassy_time_tmr` | Two tasks using a TMR time driver |
+| `embassy_time_tmr` | Compare async timers with blocking delays |
 | `timer_dma_async` | Timer IRQ binding, DMA waits, and cancellation |
 | `i2c_scan` | Blocking I2C0 scan of PB13/PB12; reports every address that ACKs |
 | `i2c_oled` | SSD1306 at `0x3C`: bouncing circle and text via embedded-graphics |
