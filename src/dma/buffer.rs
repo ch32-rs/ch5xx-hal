@@ -1,4 +1,8 @@
 //! Uniquely claimed, DMA-capable static storage.
+//!
+//! On CH573 the engines reach only the last 16 KiB of SRAM, so a static of
+//! these types needs `#[link_section = ".dma_buffer"]` with that section
+//! placed inside the window; `Descriptor` rejects a buffer outside it.
 
 /// Once-claimed static storage for DMA. The claim is never reset: explicitly
 /// stopped transfers return the same unique slice, not a second claim token.

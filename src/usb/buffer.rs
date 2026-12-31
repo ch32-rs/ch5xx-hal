@@ -1,8 +1,10 @@
+use core::cell::UnsafeCell;
+
 use super::MAX_PACKET;
 
 /// Endpoint packet buffer. DMA reads and writes it, so access is volatile.
 #[repr(C, align(4))]
-pub(super) struct Buffer {
+pub(crate) struct Buffer {
     data: [u8; MAX_PACKET],
 }
 
@@ -36,26 +38,61 @@ impl Buffer {
     pub(super) fn dma_address(&self) -> u16 {
         let address = self.data.as_ptr() as usize;
         debug_assert!(address % 4 == 0, "usb buffer is not 4-byte aligned");
+        #[cfg(dma_window)]
+        debug_assert!(
+            (crate::_generated::DMA_WINDOW_START..crate::_generated::DMA_WINDOW_END).contains(&address),
+            "usb buffer outside the DMA address window"
+        );
         (address & 0xFFFF) as u16
     }
 }
 
-/// Endpoint 4 has no DMA register. Its single-direction buffer immediately
-/// follows endpoint 0's; allocation forbids using both directions at once.
+/// DMA storage for one controller. Writes precede reads so the section can be NOLOAD.
 #[repr(C, align(4))]
-pub(super) struct Ep0Buffers {
-    pub(super) control: Buffer,
-    pub(super) ep4: Buffer,
+#[doc(hidden)]
+pub struct Buffers {
+    /// Endpoint 0's buffer, shared by both directions.
+    control: UnsafeCell<Buffer>,
+    /// Endpoint 4 has no DMA register; its buffer follows endpoint 0's.
+    ep4: UnsafeCell<Buffer>,
+    endpoints: [UnsafeCell<Buffer>; 7],
 }
 
-/// Select the shared packet buffer for an endpoint, independent of direction.
-///
-/// The caller must provide valid storage, an index below 8, and exclusive access
-/// to the selected buffer for the returned reference's lifetime.
-pub(super) unsafe fn buffer<'a>(ep0: *mut Ep0Buffers, endpoints: *mut [Buffer; 7], index: usize) -> &'a mut Buffer {
-    match index {
-        0 => &mut (*ep0).control,
-        4 => &mut (*ep0).ep4,
-        i => &mut *endpoints.cast::<Buffer>().add(i - 1),
+// The serial engine and the driver are the only users, and endpoint ownership
+// keeps them from touching the same buffer at once.
+unsafe impl Sync for Buffers {}
+
+impl Buffers {
+    #[doc(hidden)]
+    pub const fn new() -> Self {
+        Self {
+            control: UnsafeCell::new(Buffer::new()),
+            ep4: UnsafeCell::new(Buffer::new()),
+            endpoints: [const { UnsafeCell::new(Buffer::new()) }; 7],
+        }
+    }
+
+    /// The shared packet buffer for an endpoint, independent of direction.
+    ///
+    /// The caller must keep the endpoint exclusively owned, so the reference it
+    /// builds from the pointer is the only handle to that buffer.
+    #[doc(hidden)]
+    pub(crate) fn slot(&self, index: usize) -> *mut Buffer {
+        match index {
+            0 => self.control.get(),
+            4 => self.ep4.get(),
+            i => self.endpoints[i - 1].get(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ep0_and_ep4_dma_layout_is_preserved() {
+        assert_eq!(core::mem::align_of::<Buffers>(), 4);
+        assert_eq!(core::mem::offset_of!(Buffers, ep4), MAX_PACKET);
     }
 }

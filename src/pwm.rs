@@ -220,9 +220,11 @@ impl<'d, T: Instance> Pwm<'d, T> {
             }
             let (width, short) = config.cycle.fields();
             // Leave the stagger-enable bits alone. They are not part of the cycle.
-            regs.config().modify(|w| {
-                w.set_cyc_mod(width);
-                w.set_cycle_sel(short);
+            critical_section::with(|_| {
+                regs.config().modify(|w| {
+                    w.set_cyc_mod(width);
+                    w.set_cycle_sel(short);
+                });
             });
             // The EVT enables the width before programming the period. PWM1-3
             // and PWM4/5 each have a cycle register.
@@ -249,14 +251,16 @@ impl<'d, T: Instance> Pwm<'d, T> {
     /// channels are live.
     #[cfg(not(pwmx_ch569))]
     pub fn set_stagger(&self, pair: StaggerPair, enabled: bool) {
-        T::regs().config().modify(|w| match pair {
-            StaggerPair::Pwm4_5 => w.set_pwm4_5_stag_en(enabled),
-            #[cfg(not(pwmx_ch572))]
-            StaggerPair::Pwm6_7 => w.set_pwm6_7_stag_en(enabled),
-            #[cfg(not(pwmx_ch572))]
-            StaggerPair::Pwm8_9 => w.set_pwm8_9_stag_en(enabled),
-            #[cfg(not(pwmx_ch572))]
-            StaggerPair::Pwm10_11 => w.set_pwm10_11_stag_en(enabled),
+        critical_section::with(|_| {
+            T::regs().config().modify(|w| match pair {
+                StaggerPair::Pwm4_5 => w.set_pwm4_5_stag_en(enabled),
+                #[cfg(not(pwmx_ch572))]
+                StaggerPair::Pwm6_7 => w.set_pwm6_7_stag_en(enabled),
+                #[cfg(not(pwmx_ch572))]
+                StaggerPair::Pwm8_9 => w.set_pwm8_9_stag_en(enabled),
+                #[cfg(not(pwmx_ch572))]
+                StaggerPair::Pwm10_11 => w.set_pwm10_11_stag_en(enabled),
+            });
         });
     }
 
@@ -382,14 +386,16 @@ impl<'a, T: Instance> SetDutyCycle for Channel<'a, T> {
 }
 
 fn set_duty<T: Instance>(index: u8, duty: u16, wide: bool) {
-    #[cfg(any(pwmx_ch572, pwmx_ch585, pwmx_ch592))]
-    if wide {
-        set_duty_wide::<T>(index, duty);
-        return;
-    }
-    #[cfg(any(pwmx_ch569, pwmx_ch573))]
-    let _ = wide;
-    set_duty_narrow::<T>(index, duty as u8);
+    critical_section::with(|_| {
+        #[cfg(any(pwmx_ch572, pwmx_ch585, pwmx_ch592))]
+        if wide {
+            set_duty_wide::<T>(index, duty);
+            return;
+        }
+        #[cfg(any(pwmx_ch569, pwmx_ch573))]
+        let _ = wide;
+        set_duty_narrow::<T>(index, duty as u8);
+    });
 }
 
 fn set_duty_narrow<T: Instance>(index: u8, duty: u8) {
@@ -515,63 +521,67 @@ fn set_duty_pair<T: Instance>(index: u8, low: u8, high: u8) {
 }
 
 fn set_polarity<T: Instance>(index: u8, polarity: Polarity) {
-    let active_low = polarity == Polarity::ActiveLow;
-    let regs = T::regs();
-    #[cfg(pwmx_ch569)]
-    regs.ctrl_mod().modify(|w| match index {
-        0 => w.set_pwm0_polar(active_low),
-        1 => w.set_pwm1_polar(active_low),
-        2 => w.set_pwm2_polar(active_low),
-        _ => w.set_pwm3_polar(active_low),
-    });
-    #[cfg(pwmx_ch572)]
-    regs.polar().modify(|w| match index {
-        0 => w.set_pwm1_polar(active_low),
-        1 => w.set_pwm2_polar(active_low),
-        2 => w.set_pwm3_polar(active_low),
-        3 => w.set_pwm4_polar(active_low),
-        _ => w.set_pwm5_polar(active_low),
-    });
-    #[cfg(not(any(pwmx_ch572, pwmx_ch569)))]
-    regs.polar().modify(|w| match index {
-        0 => w.set_pwm4_polar(active_low),
-        1 => w.set_pwm5_polar(active_low),
-        2 => w.set_pwm6_polar(active_low),
-        3 => w.set_pwm7_polar(active_low),
-        4 => w.set_pwm8_polar(active_low),
-        5 => w.set_pwm9_polar(active_low),
-        6 => w.set_pwm10_polar(active_low),
-        _ => w.set_pwm11_polar(active_low),
+    critical_section::with(|_| {
+        let active_low = polarity == Polarity::ActiveLow;
+        let regs = T::regs();
+        #[cfg(pwmx_ch569)]
+        regs.ctrl_mod().modify(|w| match index {
+            0 => w.set_pwm0_polar(active_low),
+            1 => w.set_pwm1_polar(active_low),
+            2 => w.set_pwm2_polar(active_low),
+            _ => w.set_pwm3_polar(active_low),
+        });
+        #[cfg(pwmx_ch572)]
+        regs.polar().modify(|w| match index {
+            0 => w.set_pwm1_polar(active_low),
+            1 => w.set_pwm2_polar(active_low),
+            2 => w.set_pwm3_polar(active_low),
+            3 => w.set_pwm4_polar(active_low),
+            _ => w.set_pwm5_polar(active_low),
+        });
+        #[cfg(not(any(pwmx_ch572, pwmx_ch569)))]
+        regs.polar().modify(|w| match index {
+            0 => w.set_pwm4_polar(active_low),
+            1 => w.set_pwm5_polar(active_low),
+            2 => w.set_pwm6_polar(active_low),
+            3 => w.set_pwm7_polar(active_low),
+            4 => w.set_pwm8_polar(active_low),
+            5 => w.set_pwm9_polar(active_low),
+            6 => w.set_pwm10_polar(active_low),
+            _ => w.set_pwm11_polar(active_low),
+        });
     });
 }
 
 fn set_output<T: Instance>(index: u8, enabled: bool) {
-    let regs = T::regs();
-    #[cfg(pwmx_ch569)]
-    regs.ctrl_mod().modify(|w| match index {
-        0 => w.set_pwm0_out_en(enabled),
-        1 => w.set_pwm1_out_en(enabled),
-        2 => w.set_pwm2_out_en(enabled),
-        _ => w.set_pwm3_out_en(enabled),
-    });
-    #[cfg(pwmx_ch572)]
-    regs.out_en().modify(|w| match index {
-        0 => w.set_pwm1_out_en(enabled),
-        1 => w.set_pwm2_out_en(enabled),
-        2 => w.set_pwm3_out_en(enabled),
-        3 => w.set_pwm4_out_en(enabled),
-        _ => w.set_pwm5_out_en(enabled),
-    });
-    #[cfg(not(any(pwmx_ch572, pwmx_ch569)))]
-    regs.out_en().modify(|w| match index {
-        0 => w.set_pwm4_out_en(enabled),
-        1 => w.set_pwm5_out_en(enabled),
-        2 => w.set_pwm6_out_en(enabled),
-        3 => w.set_pwm7_out_en(enabled),
-        4 => w.set_pwm8_out_en(enabled),
-        5 => w.set_pwm9_out_en(enabled),
-        6 => w.set_pwm10_out_en(enabled),
-        _ => w.set_pwm11_out_en(enabled),
+    critical_section::with(|_| {
+        let regs = T::regs();
+        #[cfg(pwmx_ch569)]
+        regs.ctrl_mod().modify(|w| match index {
+            0 => w.set_pwm0_out_en(enabled),
+            1 => w.set_pwm1_out_en(enabled),
+            2 => w.set_pwm2_out_en(enabled),
+            _ => w.set_pwm3_out_en(enabled),
+        });
+        #[cfg(pwmx_ch572)]
+        regs.out_en().modify(|w| match index {
+            0 => w.set_pwm1_out_en(enabled),
+            1 => w.set_pwm2_out_en(enabled),
+            2 => w.set_pwm3_out_en(enabled),
+            3 => w.set_pwm4_out_en(enabled),
+            _ => w.set_pwm5_out_en(enabled),
+        });
+        #[cfg(not(any(pwmx_ch572, pwmx_ch569)))]
+        regs.out_en().modify(|w| match index {
+            0 => w.set_pwm4_out_en(enabled),
+            1 => w.set_pwm5_out_en(enabled),
+            2 => w.set_pwm6_out_en(enabled),
+            3 => w.set_pwm7_out_en(enabled),
+            4 => w.set_pwm8_out_en(enabled),
+            5 => w.set_pwm9_out_en(enabled),
+            6 => w.set_pwm10_out_en(enabled),
+            _ => w.set_pwm11_out_en(enabled),
+        });
     });
 }
 
@@ -658,25 +668,27 @@ impl_pin!(PA8, 4, None);
 
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PA12, 0, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+// The alternate pins only exist where `PIN_ALTERNATE.PIN_PWMX` can route them.
+// CH573 has one pin per channel and no remap field.
+#[cfg(pin_pwmx)]
 impl_pin!(PA6, 0, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PA13, 1, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PA7, 1, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB0, 2, None);
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB4, 3, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB1, 3, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB6, 4, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB2, 4, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB7, 5, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB3, 5, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB14, 6, None);

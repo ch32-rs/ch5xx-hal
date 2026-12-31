@@ -38,6 +38,9 @@ pub(crate) mod internal;
 
 mod macros;
 
+#[cfg(test)]
+mod pin_tests;
+
 pub mod time;
 
 /// Operating modes for peripherals.
@@ -116,7 +119,7 @@ pub mod timer;
 #[cfg(all(touchkey_charge, any(adc_ch573, adc_ch583, adc_ch585, adc_ch592)))]
 pub mod touchkey;
 pub mod uart;
-#[cfg(all(feature = "embassy", any(usbfs_ch585, usbfs_ch572, usb_ch592, usb_ch583)))]
+#[cfg(all(feature = "embassy", any(usbfs_ch585, usbfs_ch572, usb_ch592, usb_ch583, usb_ch573)))]
 pub mod usb;
 #[cfg(all(feature = "embassy", usbhs_ch585))]
 pub mod usbhs;
