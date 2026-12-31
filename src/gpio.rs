@@ -731,6 +731,7 @@ struct InterruptLine {
     port: Port,
     bit: u8,
     /// Set `PIN_INTX` so flag bits 9:8 follow PB22/PB23 instead of PB8/PB9.
+    #[cfg_attr(not(gpio_pin_intx), allow(dead_code))]
     remap: bool,
 }
 

@@ -38,6 +38,9 @@ pub(crate) mod internal;
 
 mod macros;
 
+#[cfg(test)]
+mod pin_tests;
+
 pub mod time;
 
 /// Operating modes for peripherals.

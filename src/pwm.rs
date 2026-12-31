@@ -658,25 +658,27 @@ impl_pin!(PA8, 4, None);
 
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PA12, 0, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+// The alternate pins only exist where `PIN_ALTERNATE.PIN_PWMX` can route them.
+// CH573 has one pin per channel and no remap field.
+#[cfg(pin_pwmx)]
 impl_pin!(PA6, 0, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PA13, 1, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PA7, 1, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB0, 2, None);
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB4, 3, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB1, 3, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB6, 4, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB2, 4, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB7, 5, Some(false));
-#[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
+#[cfg(pin_pwmx)]
 impl_pin!(PB3, 5, Some(true));
 #[cfg(any(ch573, ch581, ch582, ch583, ch584, ch585, ch592, ch595))]
 impl_pin!(PB14, 6, None);
