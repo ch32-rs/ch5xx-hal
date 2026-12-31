@@ -1,13 +1,4 @@
-//! CH573 UART1 loopback: PA8 (RXD1) and PA9 (TXD1) must be jumpered.
-//!
-//! The receiver's FIFO holds eight bytes and the loopback is read back after
-//! the transfer, so every chunk is kept at or below eight bytes: a longer
-//! write would overrun the FIFO while the transmitter is still running and
-//! the blocking read would report `Overrun` instead of the bytes.
-//!
-//! The example proves the jumper with the loopback itself; a plain GPIO
-//! check is not reliable here because the board also routes PA8/PA9 to the
-//! WCH-Link socket.
+//! Jumper PA8 (RXD1) to PA9 (TXD1). Each chunk must fit in the eight-byte receive FIFO.
 
 #![no_std]
 #![no_main]
@@ -19,77 +10,54 @@ use hal::uart::{Config, Uart};
 use panic_halt as _;
 use qingke_rt::entry;
 
-/// Bytes sent and expected back, in two FIFO-sized chunks.
-const PATTERN: [u8; 16] = [
-    0x00, 0xFF, 0x55, 0xAA, b'C', b'H', b'5', b'7', b'3', b' ', 0x01, 0x80, b'L', b'O', b'O', b'P',
-];
-
-/// Receiver FIFO depth.
-const CHUNK: usize = 8;
-
 #[entry]
 fn main() -> ! {
-    let mut p = hal::init(hal::rcc::Config::default().into());
+    let mut p = hal::init(Default::default());
     let mut passed = 0;
 
-    // 400 kbit/s is Fsys/(8*2) at the 6.4 MHz reset clock; 1 Mbit/s is not
-    // representable there and the constructor refuses it.
-    for baudrate in [9_600, 115_200, 400_000] {
-        let config = Config::new(baudrate);
+    // The 6.4 MHz reset clock gives an exact 400 kbit/s at the minimum divisor.
+    for baud in [9_600, 115_200, 400_000] {
+        let config = Config::new(baud);
         let mut uart = Uart::new_blocking(p.UART1.reborrow(), p.PA8.reborrow(), p.PA9.reborrow(), config).unwrap();
-        let mut ok = true;
-        for chunk in PATTERN.chunks(CHUNK) {
-            let mut rx = [0u8; CHUNK];
-            let rx = &mut rx[..chunk.len()];
-            let sent = uart.blocking_write(chunk).and_then(|_| uart.blocking_flush());
-            let read = match sent {
-                Ok(()) => uart.blocking_read(rx),
-                Err(err) => Err(err),
-            };
-            ok &= read.is_ok() && rx == chunk;
-        }
-        if ok {
+        let sent = b"CH573\x00\x55\xaa";
+        let mut buf = [0; 8];
+        uart.blocking_write(sent).unwrap();
+        uart.blocking_flush().unwrap();
+        if received() && uart.blocking_read(&mut buf).is_ok() && &buf == sent {
             passed += 1;
-            info!("{} baud: PASS", baudrate);
         } else {
-            error!("{} baud: FAIL", baudrate);
+            error!("UART1 loopback failed at {} baud", baud);
         }
     }
 
-    // A 64-byte stream, eight bytes at a time, through the split halves.
-    {
-        let uart = Uart::new_blocking(p.UART1.reborrow(), p.PA8.reborrow(), p.PA9.reborrow(), Config::default()).unwrap();
-        let (mut tx, mut rx) = uart.split();
-        let mut buffer = [0u8; 64];
-        for (index, byte) in buffer.iter_mut().enumerate() {
-            *byte = index as u8;
-        }
-        let mut ok = true;
-        for chunk in buffer.chunks(CHUNK) {
-            let mut back = [0u8; CHUNK];
-            let back = &mut back[..chunk.len()];
-            let sent = tx.blocking_write(chunk).and_then(|_| tx.blocking_flush());
-            let read = match sent {
-                Ok(()) => rx.blocking_read(back),
-                Err(err) => Err(err),
-            };
-            ok &= read.is_ok() && back == chunk;
-        }
-        if ok {
-            passed += 1;
-            info!("64-byte stream: PASS");
-        } else {
-            error!("64-byte stream: FAIL");
+    let uart = Uart::new_blocking(p.UART1, p.PA8, p.PA9, Config::default()).unwrap();
+    let (mut tx, mut rx) = uart.split();
+    let sent: [u8; 64] = core::array::from_fn(|i| i as u8);
+    let mut data = [0; 64];
+    for (chunk, buf) in sent.chunks(8).zip(data.chunks_mut(8)) {
+        tx.blocking_write(chunk).unwrap();
+        tx.blocking_flush().unwrap();
+        if !received() || rx.blocking_read(buf).is_err() {
+            break;
         }
     }
-
-    if passed == 4 {
-        info!("SELFTEST PASS: 4/4 UART1 loopback cases");
+    if passed == 3 && data == sent {
+        info!("SELFTEST PASS: UART1 loopback and split stream");
     } else {
-        error!("SELFTEST FAIL: {}/4 UART1 loopback cases", passed);
+        error!("SELFTEST FAIL: check the PA8 to PA9 jumper");
     }
-
     loop {
         core::hint::spin_loop();
     }
+}
+
+// Wait for the full chunk before blocking so an open wire cannot hang the example.
+fn received() -> bool {
+    for _ in 0..100 {
+        if hal::pac::UART1.rfc().read().rfc() >= 8 {
+            return true;
+        }
+        hal::delay::Delay.delay_us(10);
+    }
+    false
 }

@@ -1,9 +1,4 @@
-//! CH573 timer counters: all four instances have the timer-local DMA block.
-//!
-//! Nothing is wired. Each timer counts at `Fsys` with a period above the
-//! measurement window; the 32 kHz RTC measures the same interval, so the
-//! observed tick rate proves the `Fsys` ratio independently of the busy-wait
-//! delay. A 1 kHz period then has to raise `CYCLE_END`.
+//! Compare the four timer counters against the RTC and check the cycle-end flags.
 
 #![no_std]
 #![no_main]
@@ -69,10 +64,9 @@ fn check_counter<T: hal::timer::Instance>(
     let start = timer.count();
     delay.delay_ms(MEASURE_MS);
     let ticks = timer.count().wrapping_sub(start);
-    let rtc_ticks = rtc.cycle_count().wrapping_sub(start_rtc);
+    let rtc_ticks = ch573_examples::rtc_elapsed(start_rtc, rtc.cycle_count());
     let expected = (rtc_ticks as u64 * sysclk as u64 / 32_768) as u32;
-    let rate_ok = expected > 0
-        && ticks.abs_diff(expected) as u64 * 100 <= expected as u64 * TOLERANCE_PCT;
+    let rate_ok = expected > 0 && ticks.abs_diff(expected) as u64 * 100 <= expected as u64 * TOLERANCE_PCT;
 
     timer.configure_counter(khz);
     timer.start();

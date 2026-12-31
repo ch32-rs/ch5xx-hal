@@ -1,13 +1,4 @@
-//! Exercise the CH573 window watchdog, including a real overflow reset.
-//!
-//! Nothing is wired. The first boot enables reset on overflow and stops
-//! feeding, so the chip resets when the counter wraps. The boot after that sees
-//! `RESET_STATUS = 010` (watchdog reset, datasheet 4.3) and checks the feed
-//! path: the overflow flag must be clear just after a feed, set after the
-//! counter wraps, and clear again after the next feed.
-//!
-//! The counter ticks at `Fsys / 131072`; at the 6.4 MHz reset clock that is
-//! about 49 Hz, so a reload of 128 overflows in roughly 2.6 s.
+//! The first boot triggers a watchdog reset. The next checks the reset cause and feed behavior.
 
 #![no_std]
 #![no_main]
@@ -16,7 +7,7 @@ use ch5xx_hal as hal;
 use defmt::{error, info};
 use defmt_rtt as _;
 use hal::delay::Delay;
-use hal::watchdog::{ResetCause, Watchdog, reset_cause};
+use hal::watchdog::{reset_cause, ResetCause, Watchdog};
 use panic_halt as _;
 use qingke_rt::entry;
 

@@ -21,7 +21,7 @@ cargo run --release --bin bringup --no-default-features
 | --- | --- | --- |
 | `bringup` | Reset cause, `CLK_CFG` readback, measured vs nominal `Fsys`, 1 s delay against the RTC, down-counter proof, PLL 60 MHz switch | none |
 | `gpio_selftest` | Port register readback, internal pull-up/pull-down, KEY button state | none |
-| `pwm_selftest` | PWM4-PWM11 register readback for all eight cycles and the four stagger pairs | none |
+| `pwm_selftest` | PWM4 and PWM6 register readback, all eight cycles and four stagger pairs | none |
 | `rtc_calendar` | Calendar write/read, alarm and interval flags | none |
 | `adc_temp` | Internal temperature channel | none |
 | `watchdog` | Overflow reset and the overflow flag | none |
@@ -39,9 +39,9 @@ cargo run --release --bin embassy_time
 cargo run --release --bin embassy_time --no-default-features --features time-driver-tmr0
 ```
 
-The other binaries run with `--no-default-features` so `Delay` uses the raw
-down-counter; with a time driver they would run through the driver instead.
+Use `--no-default-features` for the other examples to keep SysTick available
+for `Delay` and enable the PLL check in `bringup`. Build `embassy_time` on
+its own when selecting a TMR because `timer_counter` needs all four timers.
 
-CH573 notes: no I2C block; PWM has one pin per channel and no `PIN_PWMX`
-remap; the external reset pin (PB23) is also PWM11; PB22 is the boot pin and
-PB4 is the KEY button on the evaluation board.
+Remove loopback jumpers for the GPIO and PWM register checks. Power-cycle
+between SPI and PWM tests if SPI0 still owns PA13 after a debugger reset.

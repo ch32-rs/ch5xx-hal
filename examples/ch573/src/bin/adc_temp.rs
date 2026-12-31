@@ -1,9 +1,4 @@
-//! Read the CH573's internal temperature sensor.
-//!
-//! Nothing is wired. The converter measures its own sensor and the raw count is
-//! turned into degrees Celsius with the factory value at `ROM_CFG_TMP_25C`
-//! (`0x7F014`, `CH57x_adc.h`), the same value the vendor helper uses. A
-//! room-temperature result is the check; the raw count is logged too.
+//! Read the internal temperature sensor using the factory calibration value.
 
 #![no_std]
 #![no_main]

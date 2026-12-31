@@ -1,9 +1,4 @@
-//! Set the CH573 real-time clock and read it back.
-//!
-//! Nothing is wired. The RTC layout is the one the CH585 uses: a day count plus
-//! a 32 kHz count within the day, kept across a software reset. The calendar is
-//! written, read four times one second apart, and an alarm plus the interval
-//! timer are checked for their flags.
+//! Check the calendar, alarm and interval timer after writing a known date.
 
 #![no_std]
 #![no_main]
@@ -32,25 +27,27 @@ fn main() -> ! {
         second: 0,
     };
     if rtc.set_datetime(start).is_err() {
-        error!("set_datetime rejected the value");
+        error!("SELFTEST FAIL: set_datetime rejected the value");
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     info!("RTC calendar");
-    let mut last_second = start.second;
-    let mut advanced = 0;
-    for _ in 0..4 {
+    let mut calendar_ok = true;
+    for elapsed in 0..4 {
         let now = rtc.datetime();
         info!(
             "{}-{}-{} {}:{}:{}",
             now.year, now.month, now.day, now.hour, now.minute, now.second
         );
-        if now.second != last_second {
-            advanced += 1;
-            last_second = now.second;
-        }
+        let base = DateTime { second: 0, ..now };
+        calendar_ok &= base == start && (elapsed..=elapsed + 1).contains(&now.second);
         delay.delay_ms(1000);
     }
 
+    rtc.stop_timer();
+    rtc.clear_timer();
     rtc.clear_trigger();
     rtc.set_alarm_in(32_768);
     rtc.start_timer(Period::S1);
@@ -59,13 +56,12 @@ fn main() -> ! {
     let timer = rtc.timer_pending();
     info!("alarm {} interval timer {}", alarm, timer);
 
-    let seconds_ok = advanced >= 3;
-    if seconds_ok && alarm && timer {
-        info!("SELFTEST PASS: calendar advanced {}, alarm and timer raised", advanced);
+    if calendar_ok && alarm && timer {
+        info!("SELFTEST PASS: calendar, alarm and timer");
     } else {
         error!(
-            "SELFTEST FAIL: calendar advanced {}, alarm {}, timer {}",
-            advanced, alarm, timer
+            "SELFTEST FAIL: calendar {}, alarm {}, timer {}",
+            calendar_ok, alarm, timer
         );
     }
 
