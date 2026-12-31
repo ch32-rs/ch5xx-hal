@@ -105,6 +105,8 @@ pub mod flash;
 pub mod gpio;
 #[cfg(i2c_present)]
 pub mod i2c;
+#[cfg(any(i2c_present, feature = "soft-i2c"))]
+mod i2c_error;
 #[cfg(nfc_ch585)]
 pub mod nfc;
 #[cfg(all(target_arch = "riscv32", any(power_sleep, power_sleep_ch59x)))]
@@ -113,6 +115,8 @@ pub mod power;
 pub mod pwm;
 #[cfg(rtc_calendar)]
 pub mod rtc;
+#[cfg(feature = "soft-i2c")]
+pub mod soft_i2c;
 #[cfg(spi_fifo)]
 pub mod spi;
 pub mod timer;

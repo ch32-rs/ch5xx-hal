@@ -5,6 +5,7 @@
 // afterwards is a few 32x32 multiplications. Same approach as ch32-hal's `systick_time_scale`.
 
 /// `counts` counter ticks per `ticks` embassy ticks, in lowest terms.
+#[derive(Clone, Copy)]
 pub(crate) struct TimeScale {
     /// Counter to embassy ticks: x * ticks / counts, rounded down.
     to_ticks: Ratio,
@@ -30,6 +31,12 @@ impl TimeScale {
         self.to_ticks.apply(count, false)
     }
 
+    /// Counter ticks to embassy ticks, rounded up so a wait never comes back short.
+    #[cfg(all(feature = "time-driver-systick", not(systick_downcounter)))]
+    pub(crate) fn ticks_from_counter_ceil(&self, count: u64) -> u64 {
+        self.to_ticks.apply(count, true)
+    }
+
     /// Embassy ticks to counter ticks, rounded up so an alarm never fires early.
     pub(crate) fn counter_from_ticks(&self, ticks: u64) -> u64 {
         // `u64::MAX` is embassy's "never"; keep it as "never".
@@ -46,6 +53,7 @@ impl TimeScale {
 /// plus `x * part / denominator`, which is below `x`. The latter comes from
 /// `reciprocal = floor(2^64 * part / denominator)`: the high half of `x * reciprocal` is the
 /// quotient or one less, and the exact remainder tells which.
+#[derive(Clone, Copy)]
 struct Ratio {
     whole: u64,
     /// Below `denominator` and at most the counter rate, so 32 bits are enough.
