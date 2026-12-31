@@ -1,4 +1,5 @@
-//! Leave PA12 (PWM4) and PB0 (PWM6) unconnected for register readback.
+//! Leave PA12 (PWM4) and, on CH573Q, PB0 (PWM6) unconnected.
+//! CH573F has no PB0 pad. This checks PWM6 registers only.
 
 #![no_std]
 #![no_main]
