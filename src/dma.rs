@@ -193,7 +193,7 @@ impl<'a, 'd, T: DmaInstance> Transfer<'a, 'd, T> {
             self.quiesce();
             return Err((e, self.buffer.take().unwrap()));
         }
-        while self.timer.regs().fifo_count().read().fifo_count() != 0 {
+        while !self.timer.fifo_empty() {
             self.timer.acknowledge(Events::CYCLE_END);
             self.timer.wait_event(Events::CYCLE_END).await;
         }
@@ -220,7 +220,7 @@ impl<'a, 'd, T: DmaInstance> Transfer<'a, 'd, T> {
             core::hint::spin_loop();
         }
         let r = self.timer.regs();
-        while r.fifo_count().read().fifo_count() != 0 {
+        while !self.timer.fifo_empty() {
             core::hint::spin_loop();
         }
         // FIFO becomes empty when its final item is loaded, not when that
