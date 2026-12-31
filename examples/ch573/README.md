@@ -53,6 +53,10 @@ for the bytes 0x00 through 0x0f. Other packets echo unchanged.
 
 ## Clocks
 
+Clock changes run from SRAM while flash timing is updated. The HAL enables
+`qingke-rt/highcode` automatically with `ch573` and `rt`. Custom runtimes must
+copy `.highcode` into executable SRAM before calling `init`.
+
 The RTC advances one calendar second every 32,768 ticks. The default LSI can
 run at 20–48 kHz before calibration. `measured_sysclk()` scales the measured
 SysTick/RTC ratio by 32,768 and leaves the LSI trim unchanged. `bringup`
@@ -81,12 +85,18 @@ section; `build.rs` pins that section to the top 1 KB of SRAM, moves
 `_stack_start` below it, and fails the build if the section leaves the window
 or outgrows the reservation.
 
-A crate that copies these examples must copy the `.dma_buffer` fragment from
-`build.rs`. Without it the section is placed as an orphan, and only a debug
-build catches a misplaced buffer. Timer, SPI and ADC buffers need the same
-placement, and `Descriptor` rejects an address outside the window:
+Copy the linker fragment from `build.rs` when using DMA. Timer, SPI and ADC
+descriptors reject buffers outside the window. The section is `NOLOAD`, so
+initialize storage on every boot before taking the buffer.
 
 ```rust
+use ch5xx_hal::dma::StaticSampleBuffer;
+use core::mem::MaybeUninit;
+
 #[link_section = ".dma_buffer"]
-static SAMPLES: StaticSampleBuffer<256> = StaticSampleBuffer::new([0; 256]);
+static mut SAMPLES: MaybeUninit<StaticSampleBuffer<256>> = MaybeUninit::uninit();
+
+// SAFETY: run once at startup before sharing the buffer or starting DMA.
+let storage = unsafe { &mut *core::ptr::addr_of_mut!(SAMPLES) };
+let samples = storage.write(StaticSampleBuffer::new([0; 256])).take().unwrap();
 ```

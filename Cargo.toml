@@ -88,7 +88,7 @@ rt = ["dep:qingke-rt"]
 # because its GPIO block is not the port-register layout this driver programs.
 ch570 = ["ch5xx-metapac/ch570", "qingke/v3a", "qingke-rt?/v3a"]
 ch572 = ["ch5xx-metapac/ch572", "qingke/v3a", "qingke-rt?/v3a"]
-ch573 = ["ch5xx-metapac/ch573", "qingke/v3a", "qingke-rt?/v3a"]
+ch573 = ["ch5xx-metapac/ch573", "qingke/v3a", "qingke-rt?/v3a", "qingke-rt?/highcode"]
 ch569 = ["ch5xx-metapac/ch569", "qingke/v3a", "qingke-rt?/v3a"]
 ch581 = ["ch5xx-metapac/ch581", "qingke/v3c", "qingke-rt?/v3c"]
 ch582 = ["ch5xx-metapac/ch582", "qingke/v4a", "qingke-rt?/v4a", "qingke-rt?/highcode"]
