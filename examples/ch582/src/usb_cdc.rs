@@ -32,7 +32,10 @@ fn main() -> ! {
     let p = hal::init(hal::Config {
         rcc: hal::rcc::Config::PLL_48MHZ,
     });
-    let driver = Driver::new(controller(p), Irqs);
+    // EP0 (64 B) + CDC notification IN (8 B) + bulk IN (64 B) + bulk OUT (64 B).
+    const EP_MEM: usize = hal::usb::buffer_size(&[8, 64], 1);
+    static ENDPOINT_MEMORY: hal::dma::StaticByteBuffer<EP_MEM> = hal::dma::StaticByteBuffer::new([0; EP_MEM]);
+    let driver = Driver::new(controller(p), Irqs, ENDPOINT_MEMORY.take().unwrap()).unwrap();
     let mut config = embassy_usb::Config::new(0x1a86, 0x55f4);
     config.manufacturer = Some("ch5xx-hal");
     config.product = Some("CH582 CDC echo");

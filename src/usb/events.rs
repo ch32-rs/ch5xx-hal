@@ -21,3 +21,38 @@ pub(super) fn transfer_events(setup: bool, idle: bool) -> [Option<Event>; 4] {
         Some(Event::Acknowledge),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupt_event_ordering_handles_reset_and_setup() {
+        assert!(handle_transfer(true, false));
+        assert!(!handle_transfer(true, true));
+        assert!(!handle_transfer(false, false));
+
+        assert_eq!(
+            transfer_events(false, false),
+            [Some(Event::Transfer), None, None, Some(Event::Acknowledge)]
+        );
+        assert_eq!(
+            transfer_events(true, true),
+            [
+                Some(Event::Transfer),
+                None,
+                Some(Event::Setup),
+                Some(Event::Acknowledge)
+            ]
+        );
+        assert_eq!(
+            transfer_events(true, false),
+            [
+                Some(Event::Transfer),
+                Some(Event::Acknowledge),
+                Some(Event::Setup),
+                Some(Event::Acknowledge)
+            ]
+        );
+    }
+}
