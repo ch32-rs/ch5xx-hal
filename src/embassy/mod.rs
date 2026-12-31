@@ -185,7 +185,7 @@ pub(crate) fn enable_interrupts() {
     pac::PFIC.sctlr().write_value(new);
 
     // QingKe V3A has no GINTENR CSR; its global interrupt bit is
-    // `mstatus.MIE`. V3C and V4A use CSR 0x800.
+    // `mstatus.MIE`. V3C, V4A, and V4C use CSR 0x800.
     #[cfg(any(ch569, ch572, ch573))]
     unsafe {
         core::arch::asm!("csrs mstatus, {}", const 0x8);

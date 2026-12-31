@@ -76,7 +76,7 @@ rt = ["dep:qingke-rt"]
 # Chip-selection features. Exactly one must be enabled; `ch5xx-metapac` panics
 # otherwise. Each also selects the QingKe core, because Cargo cannot select a
 # dependency feature from `rt` based on another feature: V3A on CH570/CH572/
-# CH573, V3C on CH581/CH584/CH585/CH592/CH595 and V4A on CH582/CH583.
+# CH573, V3C on CH581/CH584/CH585/CH595, V4A on CH582/CH583 and V4C on CH592.
 #
 # CH571, CH584X and CH591 reuse these family files but remove or add blocks
 # the shared metadata does not model (CH571 drops touch keys and the 8-bit PWM
@@ -95,7 +95,7 @@ ch582 = ["ch5xx-metapac/ch582", "qingke/v4a", "qingke-rt?/v4a", "qingke-rt?/high
 ch583 = ["ch5xx-metapac/ch583", "qingke/v4a", "qingke-rt?/v4a", "qingke-rt?/highcode"]
 ch584 = ["ch5xx-metapac/ch584", "qingke/v3c", "qingke-rt?/v3c"]
 ch585 = ["ch5xx-metapac/ch585", "qingke/v3c", "qingke-rt?/v3c"]
-ch592 = ["ch5xx-metapac/ch592", "qingke/v3c", "qingke-rt?/v3c"]
+ch592 = ["ch5xx-metapac/ch592", "qingke/v4c", "qingke-rt?/v4c"]
 ch595 = ["ch5xx-metapac/ch595", "qingke/v3c", "qingke-rt?/v3c"]
 
 ## Embassy support. This only pulls the deps in; pick a driver with one of the
