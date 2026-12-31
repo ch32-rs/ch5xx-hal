@@ -14,7 +14,7 @@ Embassy support.
 | Chip | Core | Status |
 | --- | --- | --- |
 | CH585 | QingKe V3C | Board-tested |
-| CH592 | QingKe V3C | Board-tested; USBFS enumeration and I2C0 pending |
+| CH592 | QingKe V4C | Board-tested; USBFS enumeration and I2C0 pending |
 | CH582 | QingKe V4A | Board-tested; USBFS CDC and composite HID verified on the first controller; second USB controller, RTC, TouchKey and sleep pending |
 | CH584 | QingKe V3C | Builds; no board validation |
 | CH583 | QingKe V4A | Builds; no board validation |
@@ -64,7 +64,7 @@ clock-dependent drivers.
 
 - Enable exactly one chip feature, for example `ch585` or `ch592`.
 - Use `riscv32imc-unknown-none-elf` for the QingKe V3C parts and
-  `riscv32imac-unknown-none-elf` for V3A/V4A. The V3C has no usable A extension.
+  `riscv32imac-unknown-none-elf` for V3A/V4A/V4C. The V3C has no usable A extension.
 - Use `portable-atomic` with the `critical-section` feature for shared atomics.
 - Do not enable `+b` blindly: CH585 executes it, CH592 traps on it.
 - With `embassy`, enable exactly one of `time-driver-systick` or

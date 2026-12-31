@@ -55,14 +55,18 @@ jobs:
             chips: "ch569 ch570 ch572 ch573"
             examples: "ch569 ch572"
             target: riscv32imac-unknown-none-elf
-          - family: V3C (CH581/584/585/592/595)
-            chips: "ch581 ch584 ch585 ch592 ch595"
-            examples: "ch585 ch592"
+          - family: V3C (CH581/584/585/595)
+            chips: "ch581 ch584 ch585 ch595"
+            examples: "ch585"
             target: riscv32imc-unknown-none-elf
           - family: V4A (CH582/583)
             chips: "ch582 ch583"
             examples: "ch582 ch582-clock-ladder"
             target: riscv32imac-unknown-none-elf
+          - family: V4C (CH592)
+            chips: "ch592"
+            examples: "ch592"
+            target: riscv32imc-unknown-none-elf
     steps:
       - uses: actions/checkout@v4
       - name: Fetch ch5xx-data

@@ -31,10 +31,9 @@ embassy-executor = { version = "0.10.0", features = ["platform-riscv32", "execut
 embassy-time = { version = "0.5.1", features = ["tick-hz-1_000_000"] }
 embassy-usb = { version = "0.6.0", default-features = false }
 
-# CH592's QingKe V3C reports `misa = 0x40901105`: the A extension is claimed
-# but was not exercised by the HAL, so `portable-atomic` still supplies the
-# atomics from a critical section. Do not switch to `riscv32imac`: the
-# compiler would emit `amoadd.w` the core may not execute.
+# CH592's QingKe V4C reports `misa = 0x40901105` (RV32IMAC), but the HAL's
+# atomics still go through `portable-atomic` / critical sections, matching
+# the other CH5xx parts.
 portable-atomic = { version = "1.11", features = ["critical-section"] }
 
 [profile.release]
