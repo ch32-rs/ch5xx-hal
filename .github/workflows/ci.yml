@@ -52,13 +52,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - family: V3A (CH569/570/572/573)
-            chips: "ch569 ch570 ch572 ch573"
-            examples: "ch569 ch572 ch573"
+          - family: V3A (CH569/573)
+            chips: "ch569 ch573"
+            examples: "ch569 ch573"
             target: riscv32imac-unknown-none-elf
-          - family: V3C (CH581/584/585/595)
-            chips: "ch581 ch584 ch585 ch595"
-            examples: "ch585"
+          - family: V3C (CH570/572/581/584/585/595)
+            chips: "ch570 ch572 ch581 ch584 ch585 ch595"
+            examples: "ch572 ch585"
             target: riscv32imc-unknown-none-elf
           - family: V4A (CH582/583)
             chips: "ch582 ch583"

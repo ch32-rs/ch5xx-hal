@@ -21,8 +21,8 @@ Embassy support.
 | CH581 | QingKe V3C | Builds; no board validation |
 | CH595 | QingKe V3C | Builds; no board validation |
 | CH573 | QingKe V3A | Board-tested with GPIO, UART, SPI0, PWM, RTC, ADC, watchdog, timers and Embassy time |
-| CH572 | QingKe V3A | Builds; no board validation |
-| CH570 | QingKe V3A | Builds; no board validation |
+| CH572 | QingKe V3C | Builds; no board validation |
+| CH570 | QingKe V3C | Builds; no board validation |
 | CH569 | QingKe V3A | Board-tested: GPIO, UART, TMR, SysTick time driver, PWMX, watchdog; USB, DMA, flash and high-speed peripherals pending |
 
 CH571, CH584X and CH591 are not selectable yet; CH564 and CH565 are outside
