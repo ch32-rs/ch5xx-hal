@@ -9,7 +9,7 @@ use embassy_usb_driver::{Direction, EndpointError, EndpointInfo};
 
 use super::buffer::{read_volatile_bytes, write_volatile_bytes};
 use super::regs::{set_response, set_tx_len, Response};
-use super::{mask_has, mask_set, poll_if_polled, with_state, Instance};
+use super::{mask_has, mask_set, with_state_polled, Instance};
 use crate::atomic::{compiler_fence, Ordering};
 
 /// Marker for the IN direction.
@@ -45,12 +45,12 @@ impl<'d, T: Instance, D> driver::Endpoint for Endpoint<'d, T, D> {
                 Direction::In => T::state().ep_in_wakers[index].register(cx.waker()),
                 Direction::Out => T::state().ep_out_wakers[index].register(cx.waker()),
             }
-            with_state::<T, _>(|inner| {
-                let enabled = match direction {
-                    Direction::In => mask_has(inner.enabled_in, index),
-                    Direction::Out => mask_has(inner.enabled_out, index),
+            with_state_polled::<T, _>(|inner| {
+                let ready = match direction {
+                    Direction::In => mask_has(inner.enabled_in, index) && !mask_has(inner.stalled_in, index),
+                    Direction::Out => mask_has(inner.enabled_out, index) && !mask_has(inner.stalled_out, index),
                 };
-                if inner.powered && enabled {
+                if inner.powered && ready {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -64,13 +64,18 @@ impl<'d, T: Instance, D> driver::Endpoint for Endpoint<'d, T, D> {
 impl<'d, T: Instance> driver::EndpointOut for Endpoint<'d, T, Out> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
         let index = self.info.addr.index();
+        let mut generation = None;
         let (len, addr) = poll_fn(|cx| {
             T::state().ep_out_wakers[index].register(cx.waker());
-            with_state::<T, _>(|inner| {
-                poll_if_polled::<T>(inner);
-                if !inner.powered || !mask_has(inner.enabled_out, index) {
-                    Poll::Ready(Err(EndpointError::Disabled))
-                } else if mask_has(inner.out_done, index) {
+            with_state_polled::<T, _>(|inner| {
+                if !inner.powered || !mask_has(inner.enabled_out, index) || mask_has(inner.stalled_out, index) {
+                    return Poll::Ready(Err(EndpointError::Disabled));
+                }
+                let expected = *generation.get_or_insert(inner.out_gen[index]);
+                if inner.out_gen[index] != expected {
+                    return Poll::Ready(Err(EndpointError::Disabled));
+                }
+                if mask_has(inner.out_done, index) {
                     mask_set(&mut inner.out_done, index, false);
                     Poll::Ready(Ok((
                         inner.out_len[index] as usize,
@@ -104,13 +109,18 @@ impl<'d, T: Instance> driver::EndpointIn for Endpoint<'d, T, In> {
 
         // Wait if a previously canceled `write()` still has a packet armed in
         // hardware so we never overwrite an in-flight DMA buffer.
+        let mut generation = None;
         let addr = poll_fn(|cx| {
             T::state().ep_in_wakers[index].register(cx.waker());
-            with_state::<T, _>(|inner| {
-                poll_if_polled::<T>(inner);
-                if !inner.powered || !mask_has(inner.enabled_in, index) {
-                    Poll::Ready(Err(EndpointError::Disabled))
-                } else if mask_has(inner.tx_busy, index) {
+            with_state_polled::<T, _>(|inner| {
+                if !inner.powered || !mask_has(inner.enabled_in, index) || mask_has(inner.stalled_in, index) {
+                    return Poll::Ready(Err(EndpointError::Disabled));
+                }
+                let expected = *generation.get_or_insert(inner.in_gen[index]);
+                if inner.in_gen[index] != expected {
+                    return Poll::Ready(Err(EndpointError::Disabled));
+                }
+                if mask_has(inner.tx_busy, index) {
                     Poll::Pending
                 } else {
                     Poll::Ready(Ok(inner.ep_buffer_addr(index, Direction::In)))
@@ -118,14 +128,18 @@ impl<'d, T: Instance> driver::EndpointIn for Endpoint<'d, T, In> {
             })
         })
         .await?;
+        let expected = generation.expect("poll_fn recorded generation");
 
         // Hardware IN is NAK and `tx_busy` is false: copy outside critical sections.
         unsafe { write_volatile_bytes(addr, buf) };
         compiler_fence(Ordering::SeqCst);
 
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
-            if !inner.powered || !mask_has(inner.enabled_in, index) {
+        with_state_polled::<T, _>(|inner| {
+            if !inner.powered
+                || !mask_has(inner.enabled_in, index)
+                || mask_has(inner.stalled_in, index)
+                || inner.in_gen[index] != expected
+            {
                 return Err(EndpointError::Disabled);
             }
             mask_set(&mut inner.in_done, index, false);
@@ -137,9 +151,12 @@ impl<'d, T: Instance> driver::EndpointIn for Endpoint<'d, T, In> {
 
         poll_fn(|cx| {
             T::state().ep_in_wakers[index].register(cx.waker());
-            with_state::<T, _>(|inner| {
-                poll_if_polled::<T>(inner);
-                if !inner.powered || !mask_has(inner.enabled_in, index) {
+            with_state_polled::<T, _>(|inner| {
+                if !inner.powered
+                    || !mask_has(inner.enabled_in, index)
+                    || mask_has(inner.stalled_in, index)
+                    || inner.in_gen[index] != expected
+                {
                     Poll::Ready(Err(EndpointError::Disabled))
                 } else if mask_has(inner.in_done, index) {
                     mask_set(&mut inner.in_done, index, false);

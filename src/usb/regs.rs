@@ -171,6 +171,23 @@ pub(super) fn flip_toggle<T: Instance>(index: usize, direction: Direction) {
 }
 
 #[inline(never)]
+pub(super) fn nak_and_flip_toggle<T: Instance>(index: usize, direction: Direction) {
+    let regs = T::regs();
+    modify_ctrl!(regs, index, |w| {
+        match direction {
+            Direction::In => {
+                w.set_mask_uep_t_res(Response::Nak as u8);
+                w.set_uep_t_tog(!w.uep_t_tog());
+            }
+            Direction::Out => {
+                w.set_mask_uep_r_res(Response::Nak as u8);
+                w.set_uep_r_tog(!w.uep_r_tog());
+            }
+        }
+    });
+}
+
+#[inline(never)]
 pub(super) fn set_tx_len<T: Instance>(index: usize, len: u8) {
     let regs = T::regs();
     match index {
@@ -193,8 +210,8 @@ pub(super) fn set_tx_len<T: Instance>(index: usize, len: u8) {
 }
 
 /// Program `UEPn_DMA`, `UEPn_MOD` (`RX_EN`/`TX_EN` from the allocated topology),
-/// and `AUTO_TOG` for a non-zero endpoint without disturbing handshake responses
-/// or toggles.
+/// and disable hardware `AUTO_TOG` for a non-zero endpoint without disturbing
+/// handshake responses or toggles.
 #[inline(never)]
 pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: usize) {
     let regs = T::regs();
@@ -285,7 +302,9 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
     }
 
     if rx || tx {
-        let enable_auto = !cfg!(usb_ch583) && index != 4;
-        modify_ctrl!(regs, index, |w| w.set_uep_auto_tog(enable_auto));
+        // Keep `AUTO_TOG` disabled on all endpoints so hardware never mutates
+        // `UEPn_CTRL` concurrently with software updating the opposite
+        // direction of a bidirectional endpoint or re-polling an OUT read.
+        modify_ctrl!(regs, index, |w| w.set_uep_auto_tog(false));
     }
 }

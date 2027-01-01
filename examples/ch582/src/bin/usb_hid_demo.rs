@@ -120,8 +120,9 @@ async fn main(_spawner: Spawner) {
         rcc: hal::rcc::Config::PLL_48MHZ,
     });
     // EP0 (64 B) + keyboard IN (8 B) + mouse IN (3 B -> 4 B aligned).
-    let mut endpoint_memory = [0u8; ch5xx_hal::usb::buffer_size(&[8, 3], 0)];
-    let driver = Driver::new(p.USB, Irqs, &mut endpoint_memory).unwrap();
+    const EP_MEM: usize = hal::usb::buffer_size(&[8, 3], 0);
+    static ENDPOINT_MEMORY: hal::dma::StaticByteBuffer<EP_MEM> = hal::dma::StaticByteBuffer::new([0; EP_MEM]);
+    let driver = Driver::new(p.USB, Irqs, ENDPOINT_MEMORY.take().unwrap()).unwrap();
     let mut config = embassy_usb::Config::new(0xc0de, 0xca58);
     // Both HID interfaces declare their own class; neither needs an IAD.
     config.device_class = 0;

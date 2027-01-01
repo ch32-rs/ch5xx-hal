@@ -9,7 +9,7 @@ use embassy_usb_driver::{Direction, EndpointError};
 
 use super::buffer::{read_volatile_bytes, write_volatile_bytes};
 use super::regs::{flip_toggle, hardware_setup_pending, set_response, Response};
-use super::{mask_has, mask_set, poll_if_polled, with_state, Instance};
+use super::{mask_has, mask_set, with_state, with_state_polled, Instance};
 use crate::atomic::{compiler_fence, Ordering};
 
 /// Explicit EP0 control-transfer state machine.
@@ -42,8 +42,7 @@ impl<T: Instance> ControlPipe<'_, T> {
     }
 
     async fn accept_status(&mut self) -> Result<(), EndpointError> {
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
+        with_state_polled::<T, _>(|inner| {
             if !inner.ep0_current(self.generation) || hardware_setup_pending::<T>() {
                 return Err(EndpointError::Disabled);
             }
@@ -58,7 +57,7 @@ impl<T: Instance> ControlPipe<'_, T> {
 
     fn enter_idle_if_current(&self) {
         with_state::<T, _>(|inner| {
-            if inner.ep0_current(self.generation) {
+            if inner.ep0_current(self.generation) && !hardware_setup_pending::<T>() {
                 inner.ep0_state = Ep0State::Idle;
                 set_response::<T>(0, Direction::Out, Response::Ack);
             }
@@ -73,8 +72,7 @@ async fn wait_ep0<T: Instance>(direction: Direction, generation: u32) -> Result<
             Direction::In => T::state().ep_in_wakers[0].register(cx.waker()),
             Direction::Out => T::state().ep_out_wakers[0].register(cx.waker()),
         }
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
+        with_state_polled::<T, _>(|inner| {
             if !inner.ep0_current(generation) {
                 return Poll::Ready(Err(EndpointError::Disabled));
             }
@@ -101,8 +99,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
     async fn setup(&mut self) -> [u8; 8] {
         let (packet, generation) = poll_fn(|cx| {
             T::state().ep_out_wakers[0].register(cx.waker());
-            with_state::<T, _>(|inner| {
-                poll_if_polled::<T>(inner);
+            with_state_polled::<T, _>(|inner| {
                 if inner.ep0_setup {
                     inner.ep0_setup = false;
                     Poll::Ready((inner.ep0_setup_packet, inner.ep0_generation))
@@ -125,8 +122,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
     async fn data_out(&mut self, buf: &mut [u8], _first: bool, _last: bool) -> Result<usize, EndpointError> {
         poll_fn(|cx| {
             T::state().ep_out_wakers[0].register(cx.waker());
-            with_state::<T, _>(|inner| {
-                poll_if_polled::<T>(inner);
+            with_state_polled::<T, _>(|inner| {
                 if !inner.ep0_current(self.generation) || hardware_setup_pending::<T>() {
                     return Poll::Ready(Err(EndpointError::Disabled));
                 }
@@ -154,8 +150,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
             return Err(EndpointError::BufferOverflow);
         }
 
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
+        with_state_polled::<T, _>(|inner| {
             if !inner.ep0_current(self.generation) || hardware_setup_pending::<T>() {
                 return Err(EndpointError::Disabled);
             }
@@ -175,9 +170,8 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
 
         wait_ep0::<T>(Direction::In, self.generation).await?;
 
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
-            if !inner.ep0_current(self.generation) {
+        with_state_polled::<T, _>(|inner| {
+            if !inner.ep0_current(self.generation) || hardware_setup_pending::<T>() {
                 return Err(EndpointError::Disabled);
             }
             flip_toggle::<T>(0, Direction::In);
@@ -204,8 +198,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
     }
 
     async fn reject(&mut self) {
-        with_state::<T, _>(|inner| {
-            poll_if_polled::<T>(inner);
+        with_state_polled::<T, _>(|inner| {
             if inner.ep0_current(self.generation) && !hardware_setup_pending::<T>() {
                 inner.ep0_state = Ep0State::Stalled;
                 set_response::<T>(0, Direction::In, Response::Stall);
@@ -217,7 +210,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
     async fn accept_set_address(&mut self, addr: u8) {
         if self.accept_status().await.is_ok() {
             with_state::<T, _>(|inner| {
-                if inner.ep0_current(self.generation) {
+                if inner.ep0_current(self.generation) && !hardware_setup_pending::<T>() {
                     T::regs().dev_ad().write(|w| w.set_mask_usb_addr(addr));
                     inner.ep0_state = Ep0State::Idle;
                     set_response::<T>(0, Direction::Out, Response::Ack);
