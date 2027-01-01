@@ -8,8 +8,8 @@ use embassy_usb_driver as driver;
 use embassy_usb_driver::{Direction, EndpointError};
 
 use super::buffer::{read_volatile_bytes, write_volatile_bytes};
-use super::regs::{flip_toggle, hardware_setup_pending, set_response, Response};
-use super::{mask_has, mask_set, with_state, with_state_polled, Instance};
+use super::regs::{flip_toggle, hardware_setup_pending, set_response, set_toggle, Response};
+use super::{mask_has, mask_set, with_state_polled, Instance};
 use crate::atomic::{compiler_fence, Ordering};
 
 /// Explicit EP0 control-transfer state machine.
@@ -41,7 +41,7 @@ impl<T: Instance> ControlPipe<'_, T> {
         }
     }
 
-    async fn accept_status(&mut self) -> Result<(), EndpointError> {
+    fn accept_status(&mut self) -> Result<(), EndpointError> {
         with_state_polled::<T, _>(|inner| {
             if !inner.ep0_current(self.generation) || hardware_setup_pending::<T>() {
                 return Err(EndpointError::Disabled);
@@ -49,14 +49,19 @@ impl<T: Instance> ControlPipe<'_, T> {
             mask_set(&mut inner.in_done, 0, false);
             mask_set(&mut inner.tx_busy, 0, true);
             T::regs().uep0_t_len().write(|w| w.set_uep0_t_len(0));
+            set_toggle::<T>(0, Direction::In, true);
             set_response::<T>(0, Direction::In, Response::Ack);
             Ok(())
-        })?;
+        })
+    }
+
+    async fn accept_status_wait(&mut self) -> Result<(), EndpointError> {
+        self.accept_status()?;
         wait_ep0::<T>(Direction::In, self.generation).await
     }
 
     fn enter_idle_if_current(&self) {
-        with_state::<T, _>(|inner| {
+        with_state_polled::<T, _>(|inner| {
             if inner.ep0_current(self.generation) && !hardware_setup_pending::<T>() {
                 inner.ep0_state = Ep0State::Idle;
                 set_response::<T>(0, Direction::Out, Response::Ack);
@@ -132,14 +137,17 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
                     return Poll::Pending;
                 }
                 mask_set(&mut inner.out_done, 0, false);
-                let copy_len = (inner.out_len[0] as usize).min(buf.len()).min(self.max_packet_size);
-                unsafe { read_volatile_bytes(inner.ep_dma_base[0], &mut buf[..copy_len]) };
+                let len = inner.out_len[0] as usize;
+                if len > buf.len() || len > self.max_packet_size {
+                    return Poll::Ready(Err(EndpointError::BufferOverflow));
+                }
+                unsafe { read_volatile_bytes(inner.ep_dma_base[0], &mut buf[..len]) };
                 compiler_fence(Ordering::SeqCst);
                 if hardware_setup_pending::<T>() {
                     return Poll::Ready(Err(EndpointError::Disabled));
                 }
                 flip_toggle::<T>(0, Direction::Out);
-                Poll::Ready(Ok(copy_len))
+                Poll::Ready(Ok(len))
             })
         })
         .await
@@ -192,7 +200,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
 
     async fn accept(&mut self) {
         // The status stage of a control write is an empty IN.
-        if self.accept_status().await.is_ok() {
+        if self.accept_status_wait().await.is_ok() {
             self.enter_idle_if_current();
         }
     }
@@ -208,8 +216,8 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
     }
 
     async fn accept_set_address(&mut self, addr: u8) {
-        if self.accept_status().await.is_ok() {
-            with_state::<T, _>(|inner| {
+        if self.accept_status_wait().await.is_ok() {
+            with_state_polled::<T, _>(|inner| {
                 if inner.ep0_current(self.generation) && !hardware_setup_pending::<T>() {
                     T::regs().dev_ad().write(|w| w.set_mask_usb_addr(addr));
                     inner.ep0_state = Ep0State::Idle;

@@ -276,6 +276,7 @@ fn service_interrupt<T: Instance>(inner: &mut Inner) -> Wakes {
         inner.in_done = 0;
         inner.tx_busy = 0;
         inner.out_done = 0;
+        inner.rx_busy = 0;
 
         for index in 1..EP_COUNT {
             set_response::<T>(index, Direction::In, Response::Nak);
@@ -348,10 +349,12 @@ fn service_interrupt<T: Instance>(inner: &mut Inner) -> Wakes {
                         // The toggle check applies to received data; an IN
                         // transaction that completes was ACKed by the host.
                         if endpoint == 0 {
-                            set_response::<T>(0, Direction::In, Response::Nak);
-                            mask_set(&mut inner.tx_busy, 0, false);
-                            mask_set(&mut inner.in_done, 0, true);
-                            mask_set(&mut wakes.ep_in, 0, true);
+                            if mask_has(inner.tx_busy, 0) {
+                                set_response::<T>(0, Direction::In, Response::Nak);
+                                mask_set(&mut inner.tx_busy, 0, false);
+                                mask_set(&mut inner.in_done, 0, true);
+                                mask_set(&mut wakes.ep_in, 0, true);
+                            }
                         } else if mask_has(inner.enabled_in, endpoint)
                             && !mask_has(inner.stalled_in, endpoint)
                             && mask_has(inner.tx_busy, endpoint)
@@ -382,7 +385,10 @@ fn service_interrupt<T: Instance>(inner: &mut Inner) -> Wakes {
                                     set_response::<T>(0, Direction::Out, Response::Ack);
                                 }
                             }
-                        } else if !mask_has(inner.enabled_out, endpoint) || mask_has(inner.stalled_out, endpoint) {
+                        } else if !mask_has(inner.enabled_out, endpoint)
+                            || mask_has(inner.stalled_out, endpoint)
+                            || !mask_has(inner.rx_busy, endpoint)
+                        {
                             let response = if mask_has(inner.stalled_out, endpoint) {
                                 Response::Stall
                             } else {
@@ -392,6 +398,7 @@ fn service_interrupt<T: Instance>(inner: &mut Inner) -> Wakes {
                         } else if accepted {
                             inner.out_len[endpoint] = regs.rx_len().read().rx_len();
                             nak_and_flip_toggle::<T>(endpoint, Direction::Out);
+                            mask_set(&mut inner.rx_busy, endpoint, false);
                             mask_set(&mut inner.out_done, endpoint, true);
                             mask_set(&mut wakes.ep_out, endpoint, true);
                         } else {
@@ -447,6 +454,7 @@ struct Inner {
     in_done: u8,
     tx_busy: u8,
     out_done: u8,
+    rx_busy: u8,
     events: u8,
     ep0_state: Ep0State,
     ep0_setup: bool,
@@ -472,6 +480,7 @@ impl Inner {
             in_done: 0,
             tx_busy: 0,
             out_done: 0,
+            rx_busy: 0,
             events: 0,
             ep0_state: Ep0State::Idle,
             ep0_setup: false,
@@ -583,6 +592,12 @@ impl<'d, T: Instance> Driver<'d, T> {
 
     fn init(peri: Peri<'d, T>, endpoint_memory: &'static mut [u8], polled: bool) -> Result<Self, Error> {
         let arena = Arena::new(endpoint_memory)?;
+        // If a previous `Bus` was forgotten while powered, quiesce the
+        // controller and clear `powered` immediately so endpoints allocated on
+        // this new `Driver` can never observe stale DMA addresses before `start`.
+        if with_state::<T, _>(|inner| inner.powered) {
+            quiesce_hardware::<T>();
+        }
         Ok(Self {
             peri,
             arena,
@@ -796,39 +811,45 @@ pub struct Bus<'d, T: Instance> {
     inited: bool,
 }
 
+#[inline(never)]
+fn quiesce_hardware<T: Instance>() {
+    T::irq_disable();
+    let regs = T::regs();
+    regs.int_en().write(|_| {});
+    regs.ctrl().write(|w| {
+        w.set_uc_reset_sie(true);
+        w.set_uc_clr_all(true);
+    });
+    regs.ctrl().write(|_| {});
+    T::irq_unpend();
+    T::set_pins(false);
+
+    with_state::<T, _>(|inner| {
+        inner.powered = false;
+        inner.ep0_generation = inner.ep0_generation.wrapping_add(1);
+        for index in 1..EP_COUNT {
+            inner.in_gen[index] = inner.in_gen[index].wrapping_add(1);
+            inner.out_gen[index] = inner.out_gen[index].wrapping_add(1);
+        }
+        inner.ep0_setup = false;
+        inner.ep0_state = Ep0State::Idle;
+        inner.enabled_in = 0;
+        inner.enabled_out = 0;
+        inner.stalled_in = 0;
+        inner.stalled_out = 0;
+        inner.in_done = 0;
+        inner.tx_busy = 0;
+        inner.out_done = 0;
+        inner.rx_busy = 0;
+    });
+
+    Wakes::all().wake::<T>();
+}
+
 impl<T: Instance> Bus<'_, T> {
     #[inline(never)]
     fn power_off(&mut self) {
-        T::irq_disable();
-        let regs = T::regs();
-        regs.int_en().write(|_| {});
-        regs.ctrl().write(|w| {
-            w.set_uc_reset_sie(true);
-            w.set_uc_clr_all(true);
-        });
-        regs.ctrl().write(|_| {});
-        T::irq_unpend();
-        T::set_pins(false);
-
-        with_state::<T, _>(|inner| {
-            inner.powered = false;
-            inner.ep0_generation = inner.ep0_generation.wrapping_add(1);
-            for index in 1..EP_COUNT {
-                inner.in_gen[index] = inner.in_gen[index].wrapping_add(1);
-                inner.out_gen[index] = inner.out_gen[index].wrapping_add(1);
-            }
-            inner.ep0_setup = false;
-            inner.ep0_state = Ep0State::Idle;
-            inner.enabled_in = 0;
-            inner.enabled_out = 0;
-            inner.stalled_in = 0;
-            inner.stalled_out = 0;
-            inner.in_done = 0;
-            inner.tx_busy = 0;
-            inner.out_done = 0;
-        });
-
-        Wakes::all().wake::<T>();
+        quiesce_hardware::<T>();
     }
 }
 
@@ -842,6 +863,7 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
     async fn enable(&mut self) {
         let regs = T::regs();
         let polled = with_state::<T, _>(|inner| {
+            regs.dev_ad().write(|w| w.set_mask_usb_addr(0));
             set_ep0_dma::<T>(inner.ep_dma_base[0]);
             inner.ep0_setup = false;
             inner.ep0_state = Ep0State::Idle;
@@ -852,6 +874,7 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
             inner.in_done = 0;
             inner.tx_busy = 0;
             inner.out_done = 0;
+            inner.rx_busy = 0;
             regs.uep0_t_len().write(|w| w.set_uep0_t_len(0));
             set_toggle::<T>(0, Direction::In, false);
             set_toggle::<T>(0, Direction::Out, false);
@@ -971,6 +994,7 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
                     mask_set(&mut inner.enabled_out, index, enabled);
                     mask_set(&mut inner.stalled_out, index, false);
                     mask_set(&mut inner.out_done, index, false);
+                    mask_set(&mut inner.rx_busy, index, false);
                     mask_set(&mut wakes.ep_out, index, true);
                 }
             }
@@ -993,10 +1017,7 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
                 if stalled {
                     inner.ep0_state = Ep0State::Stalled;
                     set_response::<T>(0, direction, Response::Stall);
-                } else {
-                    if inner.ep0_state == Ep0State::Stalled {
-                        inner.ep0_state = Ep0State::Idle;
-                    }
+                } else if endpoint_response::<T>(0, direction) == Response::Stall {
                     set_toggle::<T>(0, direction, false);
                     let response = match direction {
                         Direction::Out => {
@@ -1010,6 +1031,13 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
                         }
                     };
                     set_response::<T>(0, direction, response);
+                    let other = match direction {
+                        Direction::In => Direction::Out,
+                        Direction::Out => Direction::In,
+                    };
+                    if inner.ep0_state == Ep0State::Stalled && endpoint_response::<T>(0, other) != Response::Stall {
+                        inner.ep0_state = Ep0State::Idle;
+                    }
                 }
                 return Wakes::default();
             }
@@ -1038,6 +1066,7 @@ impl<'d, T: Instance> driver::Bus for Bus<'d, T> {
                     inner.out_gen[index] = inner.out_gen[index].wrapping_add(1);
                     mask_set(&mut inner.stalled_out, index, stalled);
                     mask_set(&mut inner.out_done, index, false);
+                    mask_set(&mut inner.rx_busy, index, false);
                     mask_set(&mut wakes.ep_out, index, true);
                 }
             }
@@ -1780,5 +1809,161 @@ mod tests {
             assert_eq!(read_fut.as_mut().poll(&mut cx), Poll::Ready(Ok(3)));
         }
         assert_eq!(&rx_buf[..3], b"xyz");
+    }
+
+    #[test]
+    fn forgotten_bus_is_quiesced_when_reinitializing_driver() {
+        sim_usb!(SimForget);
+        const SMALL_LEN: usize = buffer_size(&[8], 0);
+        const BIG_LEN: usize = buffer_size(&[64], 0);
+        static SMALL_MEM: StaticByteBuffer<SMALL_LEN> = StaticByteBuffer::new([0u8; SMALL_LEN]);
+        static BIG_MEM: StaticByteBuffer<BIG_LEN> = StaticByteBuffer::new([0u8; BIG_LEN]);
+
+        let counter = CountingWaker::new();
+        let waker = Waker::from(counter);
+        let mut cx = Context::from_waker(&waker);
+
+        let mut peri = unsafe { SimForget::steal() };
+        let ep_addr = EndpointAddress::from_parts(1, Direction::In);
+        {
+            let mut driver = Driver::new_polled(peri.reborrow(), SMALL_MEM.take().unwrap()).unwrap();
+            let ep_small = driver
+                .alloc_endpoint_in(EndpointType::Interrupt, Some(ep_addr), 8, 1)
+                .unwrap();
+            let (mut bus, control) = driver.start(64);
+            assert_eq!(pin!(bus.enable()).poll(&mut cx), Poll::Ready(()));
+            bus.endpoint_set_enabled(ep_addr, true);
+            drop(ep_small);
+            drop(control);
+            core::mem::forget(bus);
+        }
+
+        // Reinitializing the controller must quiesce hardware and clear
+        // `powered` before `start()`, so a newly allocated larger endpoint
+        // cannot write into the forgotten driver's smaller arena.
+        let mut driver2 = Driver::new_polled(peri, BIG_MEM.take().unwrap()).unwrap();
+        let mut ep_big = driver2
+            .alloc_endpoint_in(EndpointType::Bulk, Some(ep_addr), 64, 0)
+            .unwrap();
+        assert!(!with_state::<SimForget, _>(|inner| inner.powered));
+        assert_eq!(
+            pin!(ep_big.write(&[0xAA; 64])).poll(&mut cx),
+            Poll::Ready(Err(EndpointError::Disabled))
+        );
+    }
+
+    #[test]
+    fn stale_latched_out_after_clear_feature_preserves_data0_toggle() {
+        sim_usb!(SimClearOut);
+        const BUF_LEN: usize = buffer_size(&[], 1);
+        static MEMORY: StaticByteBuffer<BUF_LEN> = StaticByteBuffer::new([0u8; BUF_LEN]);
+
+        let counter = CountingWaker::new();
+        let waker = Waker::from(counter);
+        let mut cx = Context::from_waker(&waker);
+
+        let peri = unsafe { SimClearOut::steal() };
+        let mut driver = Driver::new_polled(peri, MEMORY.take().unwrap()).unwrap();
+        let mut ep_out = driver
+            .alloc_endpoint_out(
+                EndpointType::Bulk,
+                Some(EndpointAddress::from_parts(1, Direction::Out)),
+                64,
+                0,
+            )
+            .unwrap();
+        let ep_addr = ep_out.info().addr;
+        let (mut bus, _control) = driver.start(64);
+        assert_eq!(pin!(bus.enable()).poll(&mut cx), Poll::Ready(()));
+        sim_write_int_fg::<SimClearOut>(0);
+        bus.endpoint_set_enabled(ep_addr, true);
+
+        let mut buf = [0u8; 64];
+        {
+            let mut read_fut = pin!(ep_out.read(&mut buf));
+            assert_eq!(read_fut.as_mut().poll(&mut cx), Poll::Pending);
+
+            // Latch an OUT transfer in hardware, then run CLEAR_FEATURE before
+            // the interrupt handler services it.
+            let out_dma = with_state::<SimClearOut, _>(|inner| inner.ep_buffer_addr(1, Direction::Out));
+            unsafe { buffer::write_volatile_bytes(out_dma, b"old") };
+            sim_write_rx_len::<SimClearOut>(3);
+            sim_write_int_st::<SimClearOut>(1, Token::Out, false);
+            sim_write_int_fg::<SimClearOut>(INT_FG_TRANSFER | INT_FG_TOG_OK);
+
+            bus.endpoint_set_stalled(ep_addr, false);
+            poll_hardware::<SimClearOut>();
+            sim_write_int_fg::<SimClearOut>(0);
+
+            // The stale completion must not flip RX toggle away from DATA0 or
+            // mark `out_done`.
+            let ctrl = SimClearOut::regs().uep1_ctrl().read();
+            assert!(!ctrl.uep_r_tog());
+            assert_eq!(ctrl.mask_uep_r_res(), Response::Nak as u8);
+            assert_eq!(
+                read_fut.as_mut().poll(&mut cx),
+                Poll::Ready(Err(EndpointError::Disabled))
+            );
+        }
+
+        // A fresh read arms ACK and receives the post-CLEAR_FEATURE packet.
+        {
+            let mut next_read = pin!(ep_out.read(&mut buf));
+            assert_eq!(next_read.as_mut().poll(&mut cx), Poll::Pending);
+            let out_dma = with_state::<SimClearOut, _>(|inner| inner.ep_buffer_addr(1, Direction::Out));
+            unsafe { buffer::write_volatile_bytes(out_dma, b"new!") };
+            sim_write_rx_len::<SimClearOut>(4);
+            sim_write_int_st::<SimClearOut>(1, Token::Out, false);
+            sim_write_int_fg::<SimClearOut>(INT_FG_TRANSFER | INT_FG_TOG_OK);
+            poll_hardware::<SimClearOut>();
+            sim_write_int_fg::<SimClearOut>(0);
+            assert_eq!(next_read.as_mut().poll(&mut cx), Poll::Ready(Ok(4)));
+        }
+        assert_eq!(&buf[..4], b"new!");
+    }
+
+    #[test]
+    fn ep0_clear_feature_preserves_status_data1_toggle() {
+        use driver::ControlPipe as _;
+
+        sim_usb!(SimEp0Clear);
+        const BUF_LEN: usize = buffer_size(&[], 0);
+        static MEMORY: StaticByteBuffer<BUF_LEN> = StaticByteBuffer::new([0u8; BUF_LEN]);
+
+        let counter = CountingWaker::new();
+        let waker = Waker::from(counter);
+        let mut cx = Context::from_waker(&waker);
+
+        let peri = unsafe { SimEp0Clear::steal() };
+        let driver = Driver::new_polled(peri, MEMORY.take().unwrap()).unwrap();
+        let (mut bus, mut control) = driver.start(64);
+        assert_eq!(pin!(bus.enable()).poll(&mut cx), Poll::Ready(()));
+        sim_write_int_fg::<SimEp0Clear>(0);
+
+        // Deliver a SETUP packet for CLEAR_FEATURE(ENDPOINT_HALT) on EP0 IN.
+        let ep0_dma = with_state::<SimEp0Clear, _>(|inner| inner.ep_dma_base[0]);
+        let setup_bytes = [0x02, 0x01, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00];
+        unsafe { buffer::write_volatile_bytes(ep0_dma, &setup_bytes) };
+        sim_write_int_st::<SimEp0Clear>(0, Token::Idle, true);
+        sim_write_int_fg::<SimEp0Clear>(INT_FG_TRANSFER);
+        poll_hardware::<SimEp0Clear>();
+        sim_write_int_fg::<SimEp0Clear>(0);
+
+        assert_eq!(pin!(control.setup()).poll(&mut cx), Poll::Ready(setup_bytes));
+        bus.endpoint_set_stalled(EndpointAddress::from_parts(0, Direction::In), false);
+        bus.endpoint_set_stalled(EndpointAddress::from_parts(0, Direction::Out), false);
+
+        // Status IN must still be armed with DATA1.
+        let mut accept_fut = pin!(control.accept());
+        assert_eq!(accept_fut.as_mut().poll(&mut cx), Poll::Pending);
+        let ctrl = SimEp0Clear::regs().uep0_ctrl().read();
+        assert!(ctrl.uep_t_tog());
+        assert_eq!(ctrl.mask_uep_t_res(), Response::Ack as u8);
+
+        sim_write_int_st::<SimEp0Clear>(0, Token::In, false);
+        sim_write_int_fg::<SimEp0Clear>(INT_FG_TRANSFER);
+        poll_hardware::<SimEp0Clear>();
+        sim_write_int_fg::<SimEp0Clear>(0);
+        assert_eq!(accept_fut.as_mut().poll(&mut cx), Poll::Ready(()));
     }
 }

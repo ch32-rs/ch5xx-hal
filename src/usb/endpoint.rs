@@ -83,6 +83,7 @@ impl<'d, T: Instance> driver::EndpointOut for Endpoint<'d, T, Out> {
                     )))
                 } else {
                     // Arm ACK only when there is no completed packet to consume.
+                    mask_set(&mut inner.rx_busy, index, true);
                     set_response::<T>(index, Direction::Out, Response::Ack);
                     Poll::Pending
                 }
