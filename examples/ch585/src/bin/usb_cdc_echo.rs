@@ -41,7 +41,10 @@ fn main() -> ! {
         rcc: ClockConfig::HSI_PLL_78MHZ,
     });
 
-    let driver = Driver::new(p.USBFS, Irqs);
+    // EP0 (64 B) + CDC notification IN (8 B) + bulk IN (64 B) + bulk OUT (64 B).
+    const EP_MEM: usize = hal::usb::buffer_size(&[8, 64], 1);
+    static ENDPOINT_MEMORY: hal::dma::StaticByteBuffer<EP_MEM> = hal::dma::StaticByteBuffer::new([0; EP_MEM]);
+    let driver = Driver::new(p.USBFS, Irqs, ENDPOINT_MEMORY.take().unwrap()).unwrap();
     defmt::info!("usb cdc echo ready");
 
     let mut config = embassy_usb::Config::new(0x1a86, 0x55f0);

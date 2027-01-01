@@ -1,27 +1,7 @@
-//! Embassy async ticker over defmt/RTT.
-//!
-//! The time driver is selected by the crate features: SysTick by default, or
-//! `--no-default-features --features time-driver-tmr1` for the timer.
-//!
-//! ```console
-//! PROBE_RS_PROBE=1a86:8010:F93D8F067E10 cargo run --release --bin embassy_time
-//! PROBE_RS_PROBE=1a86:8010:F93D8F067E10 \
-//!   cargo run --release --bin embassy_time --no-default-features --features time-driver-tmr1
-//! ```
+//! Embassy timer on the selected time driver.
 
 #![no_std]
 #![no_main]
-
-// Without a driver the link fails on `_embassy_time_now`, which does not say
-// what to do. This does.
-#[cfg(not(any(
-    feature = "time-driver-systick",
-    feature = "time-driver-tmr0",
-    feature = "time-driver-tmr1",
-    feature = "time-driver-tmr2",
-    feature = "time-driver-tmr3"
-)))]
-compile_error!("pick a time driver with one of the `time-driver-*` features");
 
 use ch5xx_hal as hal;
 use defmt::{error, info};
@@ -39,7 +19,12 @@ async fn ticker() {
         Timer::after(Duration::from_millis(500)).await;
         let elapsed = start.elapsed().as_millis();
         worst = worst.max(elapsed);
-        info!("tick {} at {} ms (waited {})", count, Instant::now().as_millis(), elapsed);
+        info!(
+            "tick {} at {} ms (waited {})",
+            count,
+            Instant::now().as_millis(),
+            elapsed
+        );
         count = count.wrapping_add(1);
 
         // Ten ticks is enough to catch a wrong timebase scale; the residual

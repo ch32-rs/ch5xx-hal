@@ -329,35 +329,33 @@ fn main() {
     // CH592 records the same device controller as kind `usb`, version `ch592`.
     // The device-mode register offsets and field names match the CH585 block;
     // this layout has no host-mode aliases, which the driver does not use.
-    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch592") {
-        println!("cargo:rustc-cfg=usb_ch592");
+    let usb = register_version_opt(&chip_name, "usb");
+    match usb.as_deref() {
+        Some("ch592") => println!("cargo:rustc-cfg=usb_ch592"),
+        Some("ch583") => println!("cargo:rustc-cfg=usb_ch583"),
+        Some("ch573") => println!("cargo:rustc-cfg=usb_ch573"),
+        _ => {}
     }
-    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch583") {
-        println!("cargo:rustc-cfg=usb_ch583");
+    // CH573 lacks UEP567_MOD. Keep CH582/583 limited to EP0–3 even though
+    // their register metadata also lists endpoints 5–7.
+    if usb.as_deref() != Some("ch583")
+        && (register_has_register(&chip_name, "usb", "UEP567_MOD")
+            || register_has_register(&chip_name, "usbfs", "UEP567_MOD"))
+    {
+        println!("cargo:rustc-cfg=usb_8ep");
     }
-    // CH573 carries the CH583 device layout without endpoints 5-7 and without
-    // the second instance.
-    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch573") {
-        println!("cargo:rustc-cfg=usb_ch573");
-    }
-    // CH573's DMA address registers keep only the low 14 bits, so every engine
-    // reaches one 16 KB block of SRAM: the last 16 KB (datasheet 17.3,
-    // `R16_UEPn_DMA`; the timer, SPI and ADC registers carry the same note).
-    let dma_window = if register_version_opt(&chip_name, "usb").as_deref() == Some("ch573") {
-        let (base, size) = sram_region(&chip_name);
-        Some((base + size - 0x4000, base + size))
+    // CH573 DMA registers keep the low 14 bits and address the last 16 KiB
+    // of SRAM (datasheet 17.3, R16_UEPn_DMA, and the timer/SPI/ADC registers).
+    let dma_window = if usb.as_deref() == Some("ch573") {
+        println!("cargo:rustc-cfg=dma_window");
+        // Use the same memory map as the PAC's memory.x linker script.
+        let ram = METADATA.memory.iter().find(|region| region.name == "SRAM").unwrap();
+        let end = ram.address as usize + ram.size as usize;
+        assert!(ram.size >= 0x4000 && end & 0x3fff == 0);
+        Some((end - 0x4000, end))
     } else {
         None
     };
-    if dma_window.is_some() {
-        println!("cargo:rustc-cfg=dma_window");
-    }
-    // Endpoints 5-7 have their own DMA registers and a shared enable register.
-    if register_has_register(&chip_name, "usb", "UEP567_MOD")
-        || register_has_register(&chip_name, "usbfs", "UEP567_MOD")
-    {
-        println!("cargo:rustc-cfg=usb_ep567");
-    }
     // USBHS has a separate controller, PHY and device interrupt.
     if register_version_opt(&chip_name, "usbhs").as_deref() == Some("ch585") {
         println!("cargo:rustc-cfg=usbhs_ch585");
@@ -669,30 +667,6 @@ fn has_data_flash(chip: &str) -> bool {
     let path = data_root().join(format!("chips/{}.yaml", chip.to_ascii_uppercase()));
     let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("reading {}: {err}", path.display()));
     text.lines().any(|line| line.trim() == "- name: DATAFLASH")
-}
-
-/// `(address, size)` of the chip's `SRAM` region, from the chip YAML.
-fn sram_region(chip: &str) -> (usize, usize) {
-    let path = data_root().join(format!("chips/{}.yaml", chip.to_ascii_uppercase()));
-    let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("reading {}: {err}", path.display()));
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines
-        .iter()
-        .position(|line| line.trim() == "- name: SRAM")
-        .unwrap_or_else(|| panic!("{chip} has no SRAM region"));
-    let field = |name: &str| -> usize {
-        let value = lines[start + 1..]
-            .iter()
-            .map(|line| line.trim())
-            .take_while(|line| !line.starts_with("- name:"))
-            .find_map(|line| line.strip_prefix(name))
-            .unwrap_or_else(|| panic!("{chip} SRAM has no `{name}`"));
-        match value.strip_suffix('K') {
-            Some(kib) => kib.trim().parse::<usize>().unwrap() * 1024,
-            None => usize::from_str_radix(value.trim().trim_start_matches("0x"), 16).unwrap(),
-        }
-    };
-    (field("address: "), field("size: "))
 }
 
 /// `(instance name, block)` for every peripheral whose name starts with

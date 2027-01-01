@@ -104,21 +104,9 @@ jobs:
         run: |
           set -e
           for example in ${{ matrix.examples }}; do
-            case "$example" in
-              # `embassy_time_tmr` needs a TMR time driver and `flash` needs the internal flash driver.
-              ch585) features="--no-default-features --features time-driver-tmr0,flash" ;;
-              # `flash_identity` needs the internal flash driver.
-              ch592) features="--features flash" ;;
-              *) features="" ;;
-            esac
             echo "::group::examples/$example"
-            ( cd examples/"$example" && cargo +nightly build --release --bins $features )
+            ( cd examples/"$example" && cargo +nightly build --release --bins )
             echo "::endgroup::"
-            if [ "$example" = ch585 ]; then
-              echo "::group::examples/ch585 (NFC highcode)"
-              ( cd examples/ch585 && cargo +nightly build --release --bin nfc_picc_t2t --bin nfc_pcd_reader --features highcode )
-              echo "::endgroup::"
-            fi
           done
       - name: Build CH573 bare-metal and TMR0 examples
         if: contains(matrix.examples, 'ch573')
@@ -126,10 +114,18 @@ jobs:
         run: |
           cargo +nightly build --release --bins --no-default-features
           cargo +nightly build --release --bin embassy_time --no-default-features --features time-driver-tmr0
-      - name: Build CH585 SysTick firmware
+      - name: Build CH585 TMR0, flash and NFC examples
         if: contains(matrix.examples, 'ch585')
         working-directory: examples/ch585
-        run: cargo +nightly build --release --bin embassy_time
+        run: |
+          cargo +nightly build --release --bins --no-default-features --features time-driver-tmr0,flash
+          cargo +nightly build --release --bin nfc_picc_t2t --bin nfc_pcd_reader --features highcode
+      - name: Build CH592 flash and sleep examples
+        if: contains(matrix.examples, 'ch592')
+        working-directory: examples/ch592
+        run: |
+          cargo +nightly build --release --bin flash_identity --features flash
+          cargo +nightly build --release --bin sleep_wake --no-default-features
 
   msrv:
     name: MSRV 1.95

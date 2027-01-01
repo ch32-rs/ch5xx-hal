@@ -43,7 +43,10 @@ fn main() -> ! {
         rcc: hal::rcc::Config::HSI_PLL_78MHZ,
     });
 
-    let driver = Driver::new(p.USBFS, Irqs);
+    // EP0 + EP1/3/5/7 IN (4 * 64 B) + EP2/4/6 OUT (3 * 64 B).
+    const EP_MEM: usize = hal::usb::buffer_size(&[64; 4], 3);
+    static ENDPOINT_MEMORY: hal::dma::StaticByteBuffer<EP_MEM> = hal::dma::StaticByteBuffer::new([0; EP_MEM]);
+    let driver = Driver::new(p.USBFS, Irqs, ENDPOINT_MEMORY.take().unwrap()).unwrap();
 
     let mut config = embassy_usb::Config::new(0x1a86, 0x55f2);
     config.manufacturer = Some("ch5xx-hal");

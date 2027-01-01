@@ -1,21 +1,7 @@
-//! Embassy async blink, driven by the SysTick time driver.
-//!
-//! ```console
-//! cargo run --release --bin embassy_time
-//! ```
-//!
-//! Two tasks share the executor and the same time driver: the LEDs blink every
-//! 500 ms, and the log line prints how long the previous `Timer` actually
-//! took. The executor idles through embassy's `platform-spin`: `wfi` with
-//! `mstatus.MIE = 0` never returns on this core.
+//! Embassy timer on SysTick.
 
 #![no_std]
 #![no_main]
-
-// Without a driver the link fails on `_embassy_time_now`, which does not say
-// what to do. This does. This crate forwards `time-driver-systick` only.
-#[cfg(not(feature = "time-driver-systick"))]
-compile_error!("pick a time driver: cargo run --release --bin embassy_time --features time-driver-systick");
 
 use ch5xx_hal as hal;
 use ch5xx_hal::gpio::{Level, Output, Speed};

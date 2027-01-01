@@ -1,3 +1,8 @@
+---
+created_at: "2027-01-01T02:35:59+08:00"
+updated_at: "2027-01-02T01:39:02+08:00"
+---
+
 # CH573 examples
 
 `no_std` example binaries for `ch5xx-hal` on CH573 (QingKe V3A).
@@ -49,7 +54,9 @@ its own when selecting a TMR because `timer_counter` needs all four timers.
 Connect the USB-C data port on PB11 (D+) and PB10 (D−). The example runs the
 system PLL at 60 MHz and uses the 48 MHz USB clock. Wait for the host to
 enumerate the device. Send `PING` in one packet for `PONG`, or `PATTERN 16`
-for the bytes 0x00 through 0x0f. Other packets echo unchanged.
+for the bytes 0x00 through 0x0f. Other packets echo unchanged. Try `PATTERN 64`
+and `PATTERN 128` to check that each reply arrives without a second request.
+The device sends a zero-length packet after a full final 64-byte packet.
 
 ## Clocks
 
@@ -77,17 +84,17 @@ nominal `Fsys`. Absolute accuracy requires an external reference.
 ## DMA window (CH573 only)
 
 The CH573/CH571 DMA engines keep only the low 14 bits of a buffer address, so
-they reach one 16 KB block: the last 16 KB of SRAM, `0x2000_4000..0x2000_7FFF`
-(datasheet 17.3 for `UEPn_DMA`, the same note for the timer/SPI/ADC address
-registers; revision note V1.10 states the DMA registers support only the last
-16 KB of RAM). The HAL links the USB packet buffers into a `.dma_buffer`
-section; `build.rs` pins that section to the top 1 KB of SRAM, moves
-`_stack_start` below it, and fails the build if the section leaves the window
-or outgrows the reservation.
+they reach only the last 16 KiB of SRAM (`0x2000_4000..0x2000_8000`, end
+exclusive). See the CH573 datasheet, section 17.3 and the V1.10 revision notes.
+The CDC example supplies the USB driver with a buffer in `.dma_buffer`.
+The example's `build.rs` reserves the top 1 KiB of SRAM for that section,
+moves `_stack_start` below it, and checks the bounds at link time.
 
-Copy the linker fragment from `build.rs` when using DMA. Timer, SPI and ADC
-descriptors reject buffers outside the window. The section is `NOLOAD`, so
-initialize storage on every boot before taking the buffer.
+Copy the linker fragment from `build.rs` when using DMA. Both USB constructors
+return `Error::InvalidMemory` if any part of the buffer lies outside the window.
+Timer, SPI and ADC descriptors also check their exclusive end address, which
+must be below `0x2000_8000`. The section is `NOLOAD`, so initialize storage
+on every boot before taking the buffer.
 
 ```rust
 use ch5xx_hal::dma::StaticSampleBuffer;

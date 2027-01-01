@@ -3,6 +3,8 @@
 #![no_std]
 #![no_main]
 
+use core::mem::MaybeUninit;
+
 use ch5xx_hal as hal;
 use defmt_rtt as _;
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
@@ -18,31 +20,12 @@ hal::bind_interrupts!(struct Irqs {
     USB => InterruptHandler<USB>;
 });
 
+const BULK_SIZE: usize = 64;
 type CdcDriver = Driver<'static, USB>;
 
 #[embassy_executor::task]
 async fn usb_task(mut device: UsbDevice<'static, CdcDriver>) -> ! {
     device.run().await
-}
-
-/// Wakes itself on every poll. On this core an idle executor enters `wfe`,
-/// which stops the debug link, so `probe-rs run` loses its output.
-struct YieldNow;
-
-impl core::future::Future for YieldNow {
-    type Output = ();
-
-    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<()> {
-        cx.waker().wake_by_ref();
-        core::task::Poll::Pending
-    }
-}
-
-#[embassy_executor::task]
-async fn keep_awake() {
-    loop {
-        YieldNow.await;
-    }
 }
 
 #[entry]
@@ -57,12 +40,17 @@ fn main() -> ! {
         w.set_pin_usb_ie(false);
         w.set_pin_usb_dp_pu(false);
     });
-    let driver = Driver::new(p.USB, Irqs);
-    // Hold the bus detached long enough for the host to notice, ~100 ms at
-    // 60 MHz.
-    for _ in 0..200_000 {
-        core::hint::spin_loop();
-    }
+    // Hold the bus detached long enough for the host to notice.
+    hal::delay::Delay.delay_ms(100);
+
+    // EP0, notification IN, bulk IN and bulk OUT. The linker places this
+    // NOLOAD section in the last 16 KiB of SRAM, so initialize it on each boot.
+    const EP_MEM: usize = hal::usb::buffer_size(&[8, BULK_SIZE as u16], 1);
+    #[link_section = ".dma_buffer"]
+    static mut ENDPOINT_MEMORY: MaybeUninit<[u8; EP_MEM]> = MaybeUninit::uninit();
+    // SAFETY: main runs once and gives the driver sole access to this storage.
+    let storage = unsafe { &mut *core::ptr::addr_of_mut!(ENDPOINT_MEMORY) };
+    let driver = Driver::new(p.USB, Irqs, storage.write([0; EP_MEM])).unwrap();
     defmt::info!("usb cdc echo ready");
 
     let mut config = embassy_usb::Config::new(0x1a86, 0x55f1);
@@ -94,7 +82,7 @@ fn main() -> ! {
         control_buf,
     );
 
-    let class = CdcAcmClass::new(&mut builder, state, 64);
+    let class = CdcAcmClass::new(&mut builder, state, BULK_SIZE as u16);
     let usb = builder.build();
 
     // `Executor::new` is not `const`, so it must be built at runtime. This
@@ -109,7 +97,6 @@ fn main() -> ! {
     executor.run(move |spawner| {
         spawner.spawn(usb_task(usb).unwrap());
         spawner.spawn(echo(class).unwrap());
-        spawner.spawn(keep_awake().unwrap());
     })
 }
 
@@ -124,29 +111,26 @@ async fn echo(mut class: CdcAcmClass<'static, CdcDriver>) -> ! {
 }
 
 async fn echo_packets(class: &mut CdcAcmClass<'static, CdcDriver>) -> Result<(), EndpointError> {
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; BULK_SIZE];
     loop {
         let n = class.read_packet(&mut buf).await?;
         let packet = &buf[..n];
-        if packet == b"PING" {
-            write_packets(class, b"PONG").await?;
+        let response_len = if n == 0 {
+            continue;
         } else if let Some(len) = pattern_length(packet) {
-            defmt::info!("cdc pattern {} bytes", len);
             write_pattern(class, len).await?;
+            len
         } else {
-            write_packets(class, packet).await?;
+            let reply = if packet == b"PING" { b"PONG" } else { packet };
+            class.write_packet(reply).await?;
+            reply.len()
+        };
+
+        // A short packet ends a CDC transfer. A full final packet needs a ZLP.
+        if response_len != 0 && response_len % BULK_SIZE == 0 {
+            class.write_packet(&[]).await?;
         }
     }
-}
-
-/// Write a whole response in full-speed packets.
-async fn write_packets(class: &mut CdcAcmClass<'static, CdcDriver>, mut data: &[u8]) -> Result<(), EndpointError> {
-    while !data.is_empty() {
-        let len = data.len().min(64);
-        class.write_packet(&data[..len]).await?;
-        data = &data[len..];
-    }
-    Ok(())
 }
 
 /// `PATTERN <decimal length>`, bounded so a typo cannot run forever.
@@ -164,7 +148,7 @@ fn pattern_length(packet: &[u8]) -> Option<usize> {
 
 async fn write_pattern(class: &mut CdcAcmClass<'static, CdcDriver>, len: usize) -> Result<(), EndpointError> {
     let mut offset = 0;
-    let mut packet = [0u8; 64];
+    let mut packet = [0u8; BULK_SIZE];
     while offset < len {
         let count = (len - offset).min(packet.len());
         for (index, byte) in packet[..count].iter_mut().enumerate() {

@@ -36,9 +36,9 @@ CH569_USER_MEM=64 cargo build --release --bin blinky   # this EVT board
 `#[link_section = ".ramx"]`; the section is `NOLOAD`, so startup neither copies
 nor clears it and the buffer must tolerate the previous contents.
 
-## Features
+## Embassy
 
-`default = ["time-driver-systick"]`. The executor uses embassy's
+The examples use SysTick. The executor uses embassy's
 `platform-spin`: the idle path of the default RISC-V platform calls `wfi` inside
 a critical section, and on this core `wfi` never returns while `mstatus.MIE = 0`.
 
