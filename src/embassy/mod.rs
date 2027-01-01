@@ -40,7 +40,6 @@
 #[cfg(target_arch = "riscv32")]
 use crate::pac;
 
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) mod time_scale;
 
 // TMR and the up-counter SysTick share reload math. Host tests exercise the
