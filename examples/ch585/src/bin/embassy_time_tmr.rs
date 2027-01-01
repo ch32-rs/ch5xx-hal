@@ -1,34 +1,7 @@
-//! Embassy async timers on a TMR instance, alongside the blocking delay.
-//!
-//! ```console
-//! cargo run --release --bin embassy_time_tmr --no-default-features --features time-driver-tmr0
-//! ```
-//!
-//! This is the reason to pick a `time-driver-tmr*` feature over the default
-//! `time-driver-systick`: a TMR is an ordinary peripheral, so the core SysTick
-//! keeps running as [`hal::delay`]'s free-running counter and both kinds of
-//! delay work in the same program. Under the SysTick driver the time driver
-//! reprograms SysTick (it needs `STRE = 1` and its own compare value), which
-//! takes it away from `delay` entirely.
-//!
-//! The two are shown together but not mixed inside one measurement: a blocking
-//! `delay_ms` stops the executor, so it would show up as extra latency on the
-//! async timer.
+//! Compare async timers and blocking delays. Select a TMR driver to leave SysTick free.
 
 #![no_std]
 #![no_main]
-
-// This example is about a TMR driver keeping `delay` alive, so a SysTick driver
-// would defeat the point (and `Delay` would not even exist).
-#[cfg(not(any(
-    feature = "time-driver-tmr0",
-    feature = "time-driver-tmr1",
-    feature = "time-driver-tmr2",
-    feature = "time-driver-tmr3"
-)))]
-compile_error!(
-    "this example needs a TMR driver: cargo run --release --bin embassy_time_tmr --no-default-features --features time-driver-tmr0"
-);
 
 use ch5xx_hal as hal;
 use ch5xx_hal::delay::Delay;
@@ -59,7 +32,6 @@ async fn measure() {
         Timer::after(Duration::from_millis(500)).await;
         info!("async timer elapsed {} ms", start.elapsed().as_millis());
 
-        // SysTick is still ours, so the blocking delay is exact as well.
         let start = Instant::now();
         delay.delay_ms(100);
         info!("blocking delay took {} ms", start.elapsed().as_millis());
