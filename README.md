@@ -44,7 +44,7 @@ this HAL.
 | `watchdog` | Window watchdog, reset cause, battery detector |
 | `delay` | SysTick or the Embassy timebase |
 | `power` | Halt and sleep, RTC wake |
-| `usb` | USBFS device, EP0–7 (EP0–3 on CH582/CH583) |
+| `usb` | USBFS device, EP0–7 (EP0–3 on CH573/CH582/CH583) |
 | `usbhs` | USBHS device, EP0–7, 8–512-byte bulk packets |
 | Embassy time driver | SysTick or TMR0–TMR3 |
 | Timer count/PWM/capture/DMA | Experimental |
@@ -70,6 +70,9 @@ clock-dependent drivers.
 - With `embassy`, enable exactly one of `time-driver-systick` or
   `time-driver-tmr0` … `time-driver-tmr3`.
 - Enable `memory-x` in binary crates.
+- On CH573, place the `.dma_buffer` section in the last 16 KB of SRAM and put
+  USB, timer, SPI and ADC DMA buffers there: the address registers keep only
+  the low 14 bits. `examples/ch573/build.rs` shows the link script fragment.
 
 ## Running examples
 

@@ -30,6 +30,16 @@ impl<'d, T: Instance> Timer<'d, T> {
         this
     }
     #[inline]
+    pub(crate) fn fifo_empty(&self) -> bool {
+        // CH573 shares R8_FIFO_COUNT at +7. The pinned PAC's full view reads an unaligned u32.
+        #[cfg(ch573)]
+        let regs = unsafe { pac::tmr::TmrNodma::from_ptr(self.regs().as_ptr()) };
+        #[cfg(not(ch573))]
+        let regs = self.regs();
+        regs.fifo_count().read().fifo_count() == 0
+    }
+
+    #[inline]
     pub(crate) fn regs(&self) -> pac::tmr::TmrFull {
         T::regs()
     }
@@ -160,7 +170,7 @@ impl<'d, T: Instance> Timer<'d, T> {
     /// # Safety
     /// Must be in capture mode with DMA disabled and exclusive FIFO consumer.
     pub unsafe fn pop_capture(&mut self) -> Option<super::CaptureWord> {
-        if self.regs().fifo_count().read().fifo_count() == 0 {
+        if self.fifo_empty() {
             None
         } else {
             Some(super::CaptureWord(self.regs().fifo().read().fifo()))

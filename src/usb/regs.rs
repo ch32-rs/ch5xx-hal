@@ -1,9 +1,8 @@
 //! Low-level USBFS endpoint register accessors.
 //!
 //! Each endpoint's control register is a distinct PAC type with identical
-//! bitfields, so `modify_ctrl!` and `read_ctrl!` dispatch by index. On
-//! `usb_ch583` (`EP_COUNT = 4`), arms for endpoints 4–7 are omitted at compile
-//! time.
+//! bitfields, so `modify_ctrl!` and `read_ctrl!` dispatch by index. On CH573,
+//! CH582 and CH583 the driver omits endpoints 4–7 at compile time.
 
 use embassy_usb_driver::Direction;
 
@@ -45,17 +44,17 @@ macro_rules! modify_ctrl {
             0 => $regs.uep0_ctrl().modify(|$w| $body),
             1 => $regs.uep1_ctrl().modify(|$w| $body),
             2 => $regs.uep2_ctrl().modify(|$w| $body),
-            #[cfg(usb_ch583)]
+            #[cfg(not(usb_8ep))]
             _ => $regs.uep3_ctrl().modify(|$w| $body),
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             3 => $regs.uep3_ctrl().modify(|$w| $body),
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             4 => $regs.uep4_ctrl().modify(|$w| $body),
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             5 => $regs.uep5_ctrl().modify(|$w| $body),
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             6 => $regs.uep6_ctrl().modify(|$w| $body),
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             _ => $regs.uep7_ctrl().modify(|$w| $body),
         }
     };
@@ -76,32 +75,32 @@ macro_rules! read_ctrl {
                 let $w = $regs.uep2_ctrl().read();
                 $body
             }
-            #[cfg(usb_ch583)]
+            #[cfg(not(usb_8ep))]
             _ => {
                 let $w = $regs.uep3_ctrl().read();
                 $body
             }
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             3 => {
                 let $w = $regs.uep3_ctrl().read();
                 $body
             }
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             4 => {
                 let $w = $regs.uep4_ctrl().read();
                 $body
             }
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             5 => {
                 let $w = $regs.uep5_ctrl().read();
                 $body
             }
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             6 => {
                 let $w = $regs.uep6_ctrl().read();
                 $body
             }
-            #[cfg(not(usb_ch583))]
+            #[cfg(usb_8ep)]
             _ => {
                 let $w = $regs.uep7_ctrl().read();
                 $body
@@ -194,17 +193,17 @@ pub(super) fn set_tx_len<T: Instance>(index: usize, len: u8) {
         0 => regs.uep0_t_len().write(|w| w.set_uep0_t_len(len)),
         1 => regs.uep1_t_len().write(|w| w.set_uep1_t_len(len)),
         2 => regs.uep2_t_len().write(|w| w.set_uep2_t_len(len)),
-        #[cfg(usb_ch583)]
+        #[cfg(not(usb_8ep))]
         _ => regs.uep3_t_len().write(|w| w.set_uep3_t_len(len)),
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         3 => regs.uep3_t_len().write(|w| w.set_uep3_t_len(len)),
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         4 => regs.uep4_t_len().write(|w| w.set_uep4_t_len(len)),
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         5 => regs.uep5_t_len().write(|w| w.set_uep5_t_len(len)),
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         6 => regs.uep6_t_len().write(|w| w.set_uep6_t_len(len)),
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         _ => regs.uep7_t_len().write(|w| w.set_uep7_t_len(len)),
     }
 }
@@ -240,7 +239,7 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
                 w.set_uep2_tx_en(tx);
             });
         }
-        #[cfg(usb_ch583)]
+        #[cfg(not(usb_8ep))]
         _ => {
             if rx || tx {
                 regs.uep3_dma().write(|w| w.set_uep3_dma(dma_address(base)));
@@ -251,7 +250,7 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
                 w.set_uep3_tx_en(tx);
             });
         }
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         3 => {
             if rx || tx {
                 regs.uep3_dma().write(|w| w.set_uep3_dma(dma_address(base)));
@@ -262,14 +261,14 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
                 w.set_uep3_tx_en(tx);
             });
         }
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         4 => {
             regs.uep4_1_mod().modify(|w| {
                 w.set_uep4_rx_en(rx);
                 w.set_uep4_tx_en(tx);
             });
         }
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         5 => {
             if rx || tx {
                 regs.uep5_dma().write(|w| w.set_uep5_dma(dma_address(base)));
@@ -279,7 +278,7 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
                 w.set_uep5_tx_en(tx);
             });
         }
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         6 => {
             if rx || tx {
                 regs.uep6_dma().write(|w| w.set_uep6_dma(dma_address(base)));
@@ -289,7 +288,7 @@ pub(super) fn program_endpoint_mod_and_dma<T: Instance>(inner: &Inner, index: us
                 w.set_uep6_tx_en(tx);
             });
         }
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         _ => {
             if rx || tx {
                 regs.uep7_dma().write(|w| w.set_uep7_dma(dma_address(base)));

@@ -1,7 +1,7 @@
 //! Caller-supplied SRAM arena and two-phase endpoint DMA layout for USBFS.
 //!
 //! WCH USBFS endpoints address main SRAM directly through `UEPn_DMA` (17-bit
-//! offset on CH581/CH584/CH585, 16-bit on smaller-SRAM dies) with 4-byte
+//! offset on CH581/CH584/CH585, 14-bit on CH573, 16-bit elsewhere) with 4-byte
 //! alignment:
 //!
 //! - When an endpoint enables only one direction, hardware uses `UEPn_DMA + 0`.
@@ -14,15 +14,21 @@
 
 use super::{Error, EP_COUNT, MAX_PACKET};
 
-pub(super) const SRAM_BASE: usize = 0x2000_0000;
-#[cfg(usbfs_ch585)]
-pub(super) const DMA_WINDOW: usize = 128 * 1024;
-#[cfg(not(usbfs_ch585))]
-pub(super) const DMA_WINDOW: usize = 64 * 1024;
+#[cfg(dma_window)]
+const SRAM_BASE: usize = crate::_generated::DMA_WINDOW_START;
+#[cfg(dma_window)]
+const DMA_WINDOW: usize = crate::_generated::DMA_WINDOW_END - SRAM_BASE;
 
-#[cfg(not(usb_ch583))]
+#[cfg(not(dma_window))]
+const SRAM_BASE: usize = 0x2000_0000;
+#[cfg(usbfs_ch585)]
+const DMA_WINDOW: usize = 128 * 1024;
+#[cfg(not(any(usbfs_ch585, dma_window)))]
+const DMA_WINDOW: usize = 64 * 1024;
+
+#[cfg(usb_8ep)]
 pub(super) const ALLOC_ORDER: &[usize] = &[1, 2, 3, 5, 6, 7, 4];
-#[cfg(usb_ch583)]
+#[cfg(not(usb_8ep))]
 pub(super) const ALLOC_ORDER: &[usize] = &[1, 2, 3];
 
 #[inline]
@@ -44,7 +50,7 @@ pub(super) fn memory_valid(address: usize, length: usize) -> bool {
 #[inline]
 pub(super) fn dma_address(address: usize) -> u32 {
     debug_assert!(address & 3 == 0, "usb buffer is not 4-byte aligned");
-    (address & 0x1FFFF) as u32
+    (address & (DMA_WINDOW - 1)) as u32
 }
 
 /// Encode a 4-byte-aligned SRAM buffer address for a `UEPn_DMA` register.
@@ -52,7 +58,7 @@ pub(super) fn dma_address(address: usize) -> u32 {
 #[inline]
 pub(super) fn dma_address(address: usize) -> u16 {
     debug_assert!(address & 3 == 0, "usb buffer is not 4-byte aligned");
-    (address & 0xFFFF) as u16
+    (address & (DMA_WINDOW - 1)) as u16
 }
 
 /// Minimum bytes required in `endpoint_memory` for a USBFS device.
@@ -100,14 +106,21 @@ impl Arena {
     pub(super) fn new(endpoint_memory: &mut [u8]) -> Result<Self, Error> {
         let address = endpoint_memory.as_mut_ptr() as usize;
         let len = endpoint_memory.len();
-        #[cfg(target_arch = "riscv32")]
-        if !memory_valid(address, len) {
-            return Err(Error::InvalidMemory);
+        // Host simulations use process memory instead of MCU SRAM.
+        if cfg!(all(test, not(target_arch = "riscv32"))) {
+            return Self::aligned(address, len);
         }
         Self::from_raw(address, len)
     }
 
-    pub(super) fn from_raw(address: usize, len: usize) -> Result<Self, Error> {
+    fn from_raw(address: usize, len: usize) -> Result<Self, Error> {
+        if !memory_valid(address, len) {
+            return Err(Error::InvalidMemory);
+        }
+        Self::aligned(address, len)
+    }
+
+    fn aligned(address: usize, len: usize) -> Result<Self, Error> {
         let aligned = address.checked_add(3).ok_or(Error::InvalidMemory)? & !3;
         let capacity = len.checked_sub(aligned - address).ok_or(Error::BufferTooSmall)?;
         if capacity < MAX_PACKET {
@@ -172,7 +185,7 @@ impl Layout {
         let mut cursor = MAX_PACKET;
 
         // Hardware places EP4 directly after EP0 (`UEP0_DMA + 64`).
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         {
             let ep4_size = specs[4].bytes();
             if ep4_size != 0 {
@@ -218,6 +231,20 @@ mod tests {
         assert!(!memory_valid(SRAM_BASE - 4, 128));
         assert!(!memory_valid(SRAM_BASE + DMA_WINDOW - 64, 128));
         assert!(!memory_valid(usize::MAX - 4, 16));
+    }
+
+    #[cfg(usb_ch573)]
+    #[test]
+    fn ch573_usb_dma_uses_the_last_16_kib() {
+        let size = buffer_size(&[8, 64], 1);
+        assert_eq!(Arena::from_raw(0x2000_3e1c, size).unwrap_err(), Error::InvalidMemory);
+        assert_eq!(Arena::from_raw(0x2000_3ffc, 64).unwrap_err(), Error::InvalidMemory);
+        assert!(Arena::from_raw(0x2000_4000, 0x4000).is_ok());
+        assert!(Arena::from_raw(0x2000_7fc0, 64).is_ok());
+        assert_eq!(Arena::from_raw(0x2000_7fc0, 65).unwrap_err(), Error::InvalidMemory);
+        assert_eq!(dma_address(0x2000_4000), 0);
+        assert_eq!(dma_address(0x2000_7c00), 0x3c00);
+        assert_eq!(dma_address(0x2000_7ffc), 0x3ffc);
     }
 
     #[test]
@@ -276,7 +303,7 @@ mod tests {
         assert_eq!(inner.ep_buffer_addr(3, Direction::Out), layout.ep_dma_base[3]);
     }
 
-    #[cfg(not(usb_ch583))]
+    #[cfg(usb_8ep)]
     #[test]
     fn ep4_follows_ep0_single_and_bidirectional() {
         let arena = Arena::from_raw(SRAM_BASE, 512).unwrap();

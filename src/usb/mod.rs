@@ -7,11 +7,12 @@
 //! `'static` SRAM arena (`endpoint_memory: &'static mut [u8]`, for example via
 //! [`crate::dma::StaticByteBuffer`]), so forgetting [`Bus`] can never leave DMA
 //! pointing into reclaimed memory. The DMA register takes the low 17 bits of
-//! the address on CH581/CH584/CH585 (128 KiB SRAM) and the low 16 bits on the
-//! smaller-SRAM dies.
+//! the address on CH581/CH584/CH585 (128 KiB SRAM) and 16 bits on most
+//! other dies. CH573 uses only 14 bits. Place its arena in the last 16 KiB of SRAM
+//! (`0x2000_4000..0x2000_8000`) or the driver returns [`Error::InvalidMemory`].
 //!
 //! On CH585, CH592, CH572, and CH595, the driver covers endpoints 0 to 7. On
-//! CH582 and CH583 (`usb_ch583`), endpoints 0 to 3 are exposed. Every non-zero
+//! CH573, CH582 and CH583, endpoints 0 to 3 are exposed. Every non-zero
 //! endpoint supports independent IN and OUT allocation (bidirectional split
 //! `[RX 64 B | TX <=64 B]` at `UEPn_DMA` when both directions are allocated).
 //! Auto-allocation prefers endpoints with dedicated DMA registers (`1..3`, then
@@ -45,7 +46,7 @@
 //! Board tests have covered interrupt-driven control and CDC bulk transfers on
 //! CH585, and control, CDC bulk and HID interrupt transfers on the CH582 first
 //! controller prior to the arena/polled/bidirectional refactor. Polled mode,
-//! bidirectional endpoints, CH583, and the CH582 second controller have not
+//! bidirectional endpoints, CH573, CH583, and the CH582 second controller have not
 //! been hardware-tested. USBHS is a different peripheral.
 
 mod buffer;
@@ -75,10 +76,10 @@ use regs::{
 
 use crate::{interrupt, pac, peripherals, rcc, Peri, PeripheralType};
 
-#[cfg(not(usb_ch583))]
+#[cfg(usb_8ep)]
 const EP_COUNT: usize = 8;
-// Only endpoints 1–3 are exposed on CH582/CH583; each supports both IN and OUT.
-#[cfg(usb_ch583)]
+// Only endpoints 1–3 are exposed on CH573/CH582/CH583; each supports both IN and OUT.
+#[cfg(not(usb_8ep))]
 const EP_COUNT: usize = 4;
 const ALL_EP_MASK: u8 = ((1u16 << EP_COUNT) - 1) as u8;
 /// Largest packet this driver accepts. The length registers are 7 bits.
@@ -1118,7 +1119,7 @@ mod sealed {
 
     #[cfg(any(usbfs_ch585, usbfs_ch572))]
     pub type Regs = pac::usbfs::Usbfs;
-    #[cfg(any(usb_ch592, usb_ch583))]
+    #[cfg(any(usb_ch573, usb_ch583, usb_ch592))]
     pub type Regs = pac::usb::Usb;
 
     pub trait Instance {
@@ -1191,9 +1192,7 @@ impl sealed::Instance for peripherals::USBFS {
 #[cfg(any(usbfs_ch585, usbfs_ch572))]
 impl Instance for peripherals::USBFS {}
 
-// CH592 has one USB block and no high-speed controller. The register block is
-// the device-mode part of the CH585 USBFS layout, recorded as kind `usb`.
-#[cfg(usb_ch592)]
+#[cfg(any(usb_ch573, usb_ch583, usb_ch592))]
 impl sealed::Instance for peripherals::USB {
     type Interrupt = interrupt::typelevel::USB;
 
@@ -1215,32 +1214,7 @@ impl sealed::Instance for peripherals::USB {
     }
 }
 
-#[cfg(usb_ch592)]
-impl Instance for peripherals::USB {}
-
-#[cfg(usb_ch583)]
-impl sealed::Instance for peripherals::USB {
-    type Interrupt = interrupt::typelevel::USB;
-
-    fn regs() -> pac::usb::Usb {
-        pac::USB
-    }
-
-    fn state() -> &'static State {
-        &USB_STATE
-    }
-
-    fn set_pins(enabled: bool) {
-        critical_section::with(|_| {
-            pac::SYS.pin_analog_ie().modify(|w| {
-                w.set_pin_usb_ie(enabled);
-                w.set_pin_usb_dp_pu(enabled);
-            })
-        });
-    }
-}
-
-#[cfg(usb_ch583)]
+#[cfg(any(usb_ch573, usb_ch583, usb_ch592))]
 impl Instance for peripherals::USB {}
 
 #[cfg(usb_ch583)]
@@ -1294,7 +1268,7 @@ mod tests {
 
     #[cfg(any(usbfs_ch585, usbfs_ch572))]
     type TestUsb = peripherals::USBFS;
-    #[cfg(any(usb_ch592, usb_ch583))]
+    #[cfg(any(usb_ch573, usb_ch583, usb_ch592))]
     type TestUsb = peripherals::USB;
 
     #[repr(align(4))]
@@ -1457,9 +1431,9 @@ mod tests {
         assert_eq!(kb.info().addr.index(), 1);
         assert_eq!(mouse.info().addr.index(), 2);
         assert_eq!(vial_in.info().addr.index(), 3);
-        #[cfg(usb_ch583)]
+        #[cfg(not(usb_8ep))]
         assert_eq!(vial_out.info().addr.index(), 1);
-        #[cfg(not(usb_ch583))]
+        #[cfg(usb_8ep)]
         assert_eq!(vial_out.info().addr.index(), 5);
     }
 

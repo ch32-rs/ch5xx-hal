@@ -329,12 +329,33 @@ fn main() {
     // CH592 records the same device controller as kind `usb`, version `ch592`.
     // The device-mode register offsets and field names match the CH585 block;
     // this layout has no host-mode aliases, which the driver does not use.
-    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch592") {
-        println!("cargo:rustc-cfg=usb_ch592");
+    let usb = register_version_opt(&chip_name, "usb");
+    match usb.as_deref() {
+        Some("ch592") => println!("cargo:rustc-cfg=usb_ch592"),
+        Some("ch583") => println!("cargo:rustc-cfg=usb_ch583"),
+        Some("ch573") => println!("cargo:rustc-cfg=usb_ch573"),
+        _ => {}
     }
-    if register_version_opt(&chip_name, "usb").as_deref() == Some("ch583") {
-        println!("cargo:rustc-cfg=usb_ch583");
+    // CH573 lacks UEP567_MOD. Keep CH582/583 limited to EP0–3 even though
+    // their register metadata also lists endpoints 5–7.
+    if usb.as_deref() != Some("ch583")
+        && (register_has_register(&chip_name, "usb", "UEP567_MOD")
+            || register_has_register(&chip_name, "usbfs", "UEP567_MOD"))
+    {
+        println!("cargo:rustc-cfg=usb_8ep");
     }
+    // CH573 DMA registers keep the low 14 bits and address the last 16 KiB
+    // of SRAM (datasheet 17.3, R16_UEPn_DMA, and the timer/SPI/ADC registers).
+    let dma_window = if usb.as_deref() == Some("ch573") {
+        println!("cargo:rustc-cfg=dma_window");
+        // Use the same memory map as the PAC's memory.x linker script.
+        let ram = METADATA.memory.iter().find(|region| region.name == "SRAM").unwrap();
+        let end = ram.address as usize + ram.size as usize;
+        assert!(ram.size >= 0x4000 && end & 0x3fff == 0);
+        Some((end - 0x4000, end))
+    } else {
+        None
+    };
     // USBHS has a separate controller, PHY and device interrupt.
     if register_version_opt(&chip_name, "usbhs").as_deref() == Some("ch585") {
         println!("cargo:rustc-cfg=usbhs_ch585");
@@ -497,6 +518,13 @@ fn main() {
         crate::peripherals_definition!(#(#singleton_tokens,)* #(#pin_tokens),*);
         crate::peripherals_struct!(#(#singleton_tokens,)* #(#pin_tokens),*);
     });
+    if let Some((start, end)) = dma_window {
+        g.extend(quote! {
+            /// SRAM range every DMA engine can address, exclusive end.
+            pub const DMA_WINDOW_START: usize = #start;
+            pub const DMA_WINDOW_END: usize = #end;
+        });
+    }
 
     // Interrupt declarations go into their own file: `interrupt_mod!` expands
     // to `pub mod interrupt`, whose methods name `crate::interrupt`, which does
