@@ -1,6 +1,6 @@
 # CH572 examples
 
-`no_std` example binaries for `ch5xx-hal` on CH572/CH570 (QingKe V3A).
+`no_std` example binaries for `ch5xx-hal` on CH572/CH570 (QingKe V3C).
 
 Run commands **from this directory**; `.cargo/config.toml` selects the RISC-V
 target, `build-std`, and the probe runner.
