@@ -795,10 +795,10 @@ impl<'d, T: Instance> Adc<'d, T> {
     /// stores one 16-bit sample per conversion, filling `buffer` in order. The
     /// scan sequencer is not involved: this is the single-channel timed
     /// mode of datasheet section 15.3.3. `buffer` is exclusive static storage
-    /// and the transfer must be waited on or stopped before it is read. On
-    /// CH582/CH583 the entire buffer, including its exclusive end address,
-    /// must fit in the first 32 KiB of SRAM. The channel remains borrowed until
-    /// the transfer is stopped or dropped.
+    /// and the transfer must be waited on or stopped before it is read.
+    /// The buffer, including its exclusive end address, must fit in the last
+    /// 16 KiB of SRAM on CH573 or the first 32 KiB on CH582/CH583.
+    /// The channel remains borrowed until the transfer is stopped or dropped.
     pub fn start_auto<'a, C: AdcChannel<T>>(
         &'a mut self,
         channel: &'a mut C,
@@ -891,13 +891,17 @@ pub struct AutoTransfer<'a, 'd, T: Instance> {
     finished: bool,
 }
 
+fn auto_position(start_bytes: u32, dma_now: u16) -> usize {
+    let now = u32::from(dma_now);
+    #[cfg(not(adc_dma_bytes))]
+    let now = now << 1;
+    now.saturating_sub(start_bytes) as usize / 2
+}
+
 impl<'a, 'd, T: Instance> AutoTransfer<'a, 'd, T> {
     /// Samples stored so far, counted from `DMA_NOW`.
     pub fn position(&self) -> usize {
-        let now = u32::from(T::regs().dma_now().read().dma_now());
-        #[cfg(not(adc_dma_bytes))]
-        let now = now << 1;
-        now.saturating_sub(self.descriptor.start) as usize / 2
+        auto_position(self.descriptor.start, T::regs().dma_now().read().dma_now())
     }
 
     /// Every sample in the buffer has been stored.
@@ -1193,3 +1197,11 @@ impl_channel!(PA6, 10, 6, 0);
 impl_channel!(PA7, 11, 7, 0);
 impl_channel!(PA8, 12, 8, 0);
 impl_channel!(PA9, 13, 9, 0);
+
+#[cfg(all(test, adc_ch573))]
+#[test]
+fn ch573_auto_position_uses_window_offsets() {
+    let buffer = Descriptor::bytes(0x2000_5500, 32 * 2).unwrap();
+    assert_eq!(auto_position(buffer.start, 0x150a), 5);
+    assert_eq!(auto_position(buffer.start, 0x1540), 32);
+}
