@@ -35,11 +35,11 @@ use crate::{interrupt, pac, peripherals, Peri};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// The bus did not go idle within one millisecond.
+    /// The bus did not go idle before the drain timeout.
     Timeout,
     /// `FIFO_COUNT` reported more bytes than the FIFO holds.
     Overrun,
-    /// A DMA buffer is empty, misaligned or outside the 128 KiB SRAM window.
+    /// A DMA buffer is misaligned or outside the DMA window.
     Buffer,
 }
 
@@ -349,7 +349,7 @@ impl<'d, T: Instance, M: Mode> Spi<'d, T, M> {
         regs.int_flag().write(|w| w.set_if_cnt_end(true));
 
         let mut sent = 0;
-        let deadline = deadline();
+        let mut timeout = Timeout::one_ms();
         while sent < count {
             // One byte at a time: `BUFFER` holds the last byte shifted in, so
             // reading it before the next write is the only way to keep every byte.
@@ -358,7 +358,7 @@ impl<'d, T: Instance, M: Mode> Spi<'d, T, M> {
                 self.wait_idle()?;
                 incoming(sent, regs.buffer().read().buffer());
                 sent += 1;
-            } else if timed_out(deadline) {
+            } else if timeout.expired() {
                 return Err(Error::Timeout);
             }
         }
@@ -367,12 +367,12 @@ impl<'d, T: Instance, M: Mode> Spi<'d, T, M> {
 
     /// Wait until the shifter has finished the byte just queued.
     fn wait_idle(&mut self) -> Result<(), Error> {
-        let deadline = deadline();
+        let mut timeout = Timeout::one_ms();
         loop {
             if fifo_count::<T>()? == 0 && T::regs().int_flag().read().free() {
                 return Ok(());
             }
-            if timed_out(deadline) {
+            if timeout.expired() {
                 return Err(Error::Timeout);
             }
         }
@@ -396,11 +396,12 @@ impl<T: Instance> interrupt::typelevel::Handler<T::Interrupt> for InterruptHandl
         let r = T::regs();
         let state = T::state();
         let flags = r.int_flag().read();
-        if flags.if_fifo_ov() {
+        let en = r.inter_en().read();
+        if flags.if_fifo_ov() && en.ie_fifo_ov() {
             state.overflow.store(true, Ordering::Relaxed);
             r.int_flag().write(|w| w.set_if_fifo_ov(true));
         }
-        if flags.if_cnt_end() {
+        if flags.if_cnt_end() && en.ie_cnt_end() {
             state.done.store(true, Ordering::Relaxed);
             r.int_flag().write(|w| w.set_if_cnt_end(true));
             // `IF_CNT_END` reads as set for as long as `TOTAL_CNT` is zero, so
@@ -408,17 +409,17 @@ impl<T: Instance> interrupt::typelevel::Handler<T::Interrupt> for InterruptHandl
             // waits re-arm it after programming a new length.
             r.inter_en().modify(|w| w.set_ie_cnt_end(false));
         }
-        if flags.if_dma_end() {
+        if flags.if_dma_end() && en.ie_dma_end() {
             state.dma_done.store(true, Ordering::Relaxed);
             r.int_flag().write(|w| w.set_if_dma_end(true));
             // One DMA completion per chunk; a second entry has nothing to add.
             r.inter_en().modify(|w| w.set_ie_dma_end(false));
         }
-        if flags.if_fifo_hf() {
+        if flags.if_fifo_hf() && en.ie_fifo_hf() {
             r.int_flag().write(|w| w.set_if_fifo_hf(true));
             r.inter_en().modify(|w| w.set_ie_fifo_hf(false));
         }
-        if flags.if_byte_end() {
+        if flags.if_byte_end() && en.ie_byte_end() {
             r.int_flag().write(|w| w.set_if_byte_end(true));
             r.inter_en().modify(|w| w.set_ie_byte_end(false));
         }
@@ -490,7 +491,10 @@ async fn wait_progress<T: Instance>(tx: bool) -> Result<(), Error> {
 #[cfg(feature = "embassy")]
 async fn wait_done<T: Instance>() -> Result<(), Error> {
     let r = T::regs();
-    let result = poll_fn(|cx| {
+    let _guard = crate::internal::drop::OnDrop::new(|| {
+        r.inter_en().modify(|w| w.set_ie_cnt_end(false));
+    });
+    poll_fn(|cx| {
         let state = T::state();
         state.waker.register(cx.waker());
         if state.overflow.load(Ordering::Relaxed) {
@@ -500,21 +504,14 @@ async fn wait_done<T: Instance>() -> Result<(), Error> {
         if state.done.load(Ordering::Relaxed) {
             return Poll::Ready(Ok(()));
         }
-        // Arm the source only now that the caller has programmed a non-zero
-        // `TOTAL_CNT`. At zero length the count-end flag reads as set, so a
-        // source enabled at construction would re-enter the handler forever.
         r.inter_en().modify(|w| w.set_ie_cnt_end(true));
-        // Close the race between the check above and arming the source.
-        if r.int_flag().read().if_cnt_end() {
-            r.int_flag().write(|w| w.set_if_cnt_end(true));
+        // The ISR can acknowledge the flag while we arm the source.
+        if r.int_flag().read().if_cnt_end() || state.done.load(Ordering::Relaxed) {
             return Poll::Ready(Ok(()));
         }
         Poll::Pending
     })
-    .await;
-    // Leave the source off so a completed transfer cannot keep re-asserting.
-    r.inter_en().modify(|w| w.set_ie_cnt_end(false));
-    result
+    .await
 }
 
 /// Wait for one byte to be exchanged in the full-duplex path.
@@ -551,12 +548,14 @@ async fn write_async<T: Instance>(bytes: &[u8]) -> Result<(), Error> {
         let state = T::state();
         state.done.store(false, Ordering::Relaxed);
         state.overflow.store(false, Ordering::Relaxed);
+        // Program a non-zero length before clearing `IF_CNT_END`: the flag stays
+        // set while `TOTAL_CNT` is zero.
+        r.total_cnt().write(|w| w.set_total_cnt(chunk.len() as u16));
         r.int_flag().write(|w| {
             w.set_if_cnt_end(true);
             w.set_if_fifo_ov(true);
             w.set_if_fifo_hf(true);
         });
-        r.total_cnt().write(|w| w.set_total_cnt(chunk.len() as u16));
         let mut sent = 0;
         while sent < chunk.len() {
             while sent < chunk.len() && fifo_count::<T>()? < FIFO_DEPTH {
@@ -569,6 +568,9 @@ async fn write_async<T: Instance>(bytes: &[u8]) -> Result<(), Error> {
             wait_progress::<T>(true).await?;
         }
         wait_done::<T>().await?;
+        if !wait_idle::<T>() {
+            return Err(Error::Timeout);
+        }
     }
     Ok(())
 }
@@ -581,12 +583,12 @@ async fn read_async<T: Instance>(buffer: &mut [u8]) -> Result<(), Error> {
         let state = T::state();
         state.done.store(false, Ordering::Relaxed);
         state.overflow.store(false, Ordering::Relaxed);
+        r.total_cnt().write(|w| w.set_total_cnt(chunk.len() as u16));
         r.int_flag().write(|w| {
             w.set_if_cnt_end(true);
             w.set_if_fifo_ov(true);
             w.set_if_fifo_hf(true);
         });
-        r.total_cnt().write(|w| w.set_total_cnt(chunk.len() as u16));
         let mut got = 0;
         loop {
             while got < chunk.len() {
@@ -682,9 +684,8 @@ const DMA_CHUNK: usize = 0x0ffc;
 /// cannot be serviced at the same time. That is why this type is separate from
 /// the CPU-driven [`Spi`] paths rather than a `SpiBus` implementation.
 ///
-/// Completion is `CNT_END`, matching the vendor driver. For a receive the
-/// transfer also waits for `DMA_END` so the last SRAM store has happened before
-/// the buffer is returned.
+/// After `CNT_END`, wait for an idle shifter and an empty FIFO. Receives
+/// also require `DMA_END` before handing back the buffer.
 #[must_use = "dropping stops DMA; use blocking_wait, wait or stop"]
 pub struct DmaTransfer<'a, 'd, T: DmaInstance, M: Mode> {
     /// Exclusive borrow of the controller for the transfer's lifetime.
@@ -739,10 +740,7 @@ impl<'d, T: DmaInstance, M: Mode> Spi<'d, T, M> {
             chunk: 0,
             finished: descriptor.is_none(),
         };
-        if let Err(error) = transfer.arm() {
-            let buffer = transfer.buffer.take().unwrap();
-            return Err((error, buffer));
-        }
+        transfer.arm();
         Ok(transfer)
     }
 }
@@ -767,6 +765,10 @@ impl<'a, 'd, T: DmaInstance, M: Mode> DmaTransfer<'a, 'd, T, M> {
 
     /// A receive FIFO overflow was reported by the controller.
     pub fn error(&self) -> Option<Error> {
+        #[cfg(feature = "embassy")]
+        if T::state().overflow.load(Ordering::Relaxed) {
+            return Some(Error::Overrun);
+        }
         if T::regs().int_flag().read().if_fifo_ov() {
             Some(Error::Overrun)
         } else {
@@ -776,28 +778,18 @@ impl<'a, 'd, T: DmaInstance, M: Mode> DmaTransfer<'a, 'd, T, M> {
 
     /// Wait for every chunk without blocking on an interrupt binding.
     pub fn blocking_wait(mut self) -> Result<&'static mut [u8], (Error, &'static mut [u8])> {
-        loop {
-            if let Some(error) = self.error() {
-                self.quiesce();
-                return Err((error, self.buffer.take().unwrap()));
-            }
-            if self.finished {
-                self.quiesce();
-                return Ok(self.buffer.take().unwrap());
-            }
-            if self.chunk_done() {
-                if let Err(error) = self.settle() {
-                    self.quiesce();
-                    return Err((error, self.buffer.take().unwrap()));
+        while !self.finished {
+            while !self.count_ended() {
+                if let Some(error) = self.error() {
+                    return Err((error, self.stop()));
                 }
-                if let Err(error) = self.advance() {
-                    self.quiesce();
-                    return Err((error, self.buffer.take().unwrap()));
-                }
-            } else {
                 core::hint::spin_loop();
             }
+            if let Err(error) = self.advance() {
+                return Err((error, self.stop()));
+            }
         }
+        Ok(self.stop())
     }
 
     /// Stop the engine and hand the buffer back. The final chunk may be partial.
@@ -806,103 +798,97 @@ impl<'a, 'd, T: DmaInstance, M: Mode> DmaTransfer<'a, 'd, T, M> {
         self.buffer.take().unwrap()
     }
 
-    fn arm(&mut self) -> Result<(), Error> {
-        let Some(descriptor) = self.descriptor else {
-            self.finished = true;
-            return Ok(());
-        };
-        let remaining = descriptor.len() - self.offset;
-        if remaining == 0 {
-            self.finished = true;
-            return Ok(());
-        }
-        let chunk = remaining.min(DMA_CHUNK);
+    fn arm(&mut self) {
+        let Some(descriptor) = self.descriptor else { return };
+        self.chunk = (descriptor.len() - self.offset).min(DMA_CHUNK);
         let start = descriptor.start + self.offset as u32;
-        let end = start + chunk as u32;
+        let end = start + self.chunk as u32;
         let r = T::regs();
-        r.ctrl_cfg().modify(|w| w.set_dma_enable(false));
-        r.ctrl_mod()
-            .modify(|w| w.set_fifo_dir(self.direction == Dir::PeripheralToMemory));
-        #[cfg(feature = "embassy")]
-        {
-            T::state().done.store(false, Ordering::Relaxed);
-            T::state().dma_done.store(false, Ordering::Relaxed);
-        }
-        r.int_flag().write(|w| {
+        critical_section::with(|_| {
+            r.inter_en().modify(|w| {
+                w.set_ie_cnt_end(false);
+                w.set_ie_dma_end(false);
+            });
+            r.ctrl_cfg().modify(|w| w.set_dma_enable(false));
+            r.ctrl_mod()
+                .modify(|w| w.set_fifo_dir(self.direction == Dir::PeripheralToMemory));
+            r.dma_beg().write(|w| w.set_dma_beg(start as _));
+            r.dma_end().write(|w| w.set_dma_end(end as _));
+            crate::dma::fence();
+            // IF_CNT_END stays asserted while TOTAL_CNT is zero. Clear it
+            // after loading the length so a stale IRQ cannot skip this chunk.
+            r.total_cnt().write(|w| w.set_total_cnt(self.chunk as u16));
+            Self::clear_events();
+            r.inter_en().modify(|w| {
+                w.set_ie_cnt_end(true);
+                w.set_ie_dma_end(true);
+            });
+            r.ctrl_cfg().modify(|w| w.set_dma_enable(true));
+        });
+    }
+
+    fn clear_events() {
+        T::regs().int_flag().write(|w| {
             w.set_if_cnt_end(true);
             w.set_if_dma_end(true);
             w.set_if_fifo_ov(true);
         });
-        // Some dies encode the SRAM offset in a 16-bit register; their SRAM is
-        // smaller than 64 KiB, so the truncation is lossless there.
-        r.dma_beg().write(|w| w.set_dma_beg(start as _));
-        r.dma_end().write(|w| w.set_dma_end(end as _));
-        // The length goes in before the sources are enabled: `IF_CNT_END` reads
-        // as set while `TOTAL_CNT` is zero, and a source enabled in that window
-        // would keep re-entering the handler.
-        r.total_cnt().write(|w| w.set_total_cnt(chunk as u16));
-        crate::dma::fence();
-        // Like the timer engine, the SPI's DMA_END flag is gated by its
-        // interrupt enable even when the line is masked in the PFIC.
-        r.inter_en().modify(|w| {
-            w.set_ie_cnt_end(true);
-            w.set_ie_dma_end(true);
-        });
-        r.ctrl_cfg().modify(|w| w.set_dma_enable(true));
-        self.chunk = chunk;
-        Ok(())
+        #[cfg(feature = "embassy")]
+        {
+            let state = T::state();
+            state.done.store(false, Ordering::Relaxed);
+            state.dma_done.store(false, Ordering::Relaxed);
+            state.overflow.store(false, Ordering::Relaxed);
+        }
     }
 
     fn advance(&mut self) -> Result<(), Error> {
+        self.settle()?;
         self.offset += self.chunk;
-        let done = self.descriptor.map_or(true, |d| self.offset >= d.len());
-        if done {
-            self.finished = true;
-            self.quiesce();
-            Ok(())
-        } else {
-            self.arm()
+        self.finished = self.descriptor.is_none_or(|d| self.offset >= d.len());
+        if !self.finished {
+            self.arm();
         }
+        Ok(())
     }
 
-    fn chunk_done(&self) -> bool {
+    // Start the drain timeout at CNT_END. Waiting for FREE or DMA_END here
+    // would leave a wedged shifter or RX engine outside the timeout.
+    fn count_ended(&self) -> bool {
         #[cfg(feature = "embassy")]
-        let count_end = T::state().done.load(Ordering::Relaxed);
-        #[cfg(not(feature = "embassy"))]
-        let count_end = false;
-        let flags = T::regs().int_flag().read();
-        if !(count_end || flags.if_cnt_end()) {
-            return false;
+        if T::state().done.load(Ordering::Relaxed) {
+            return true;
         }
-        if self.direction == Dir::PeripheralToMemory {
-            // `CNT_END` says the last byte clocked in; `DMA_END` says the engine
-            // stored it. Both are needed before the buffer is sound.
-            #[cfg(feature = "embassy")]
-            let dma_end = T::state().dma_done.load(Ordering::Relaxed);
-            #[cfg(not(feature = "embassy"))]
-            let dma_end = false;
-            (dma_end || flags.if_dma_end()) && T::regs().fifo_count().read().fifo_count() == 0
-        } else {
-            true
-        }
+        T::regs().int_flag().read().if_cnt_end()
     }
 
-    /// Wait, with a bound, for the receive engine to finish writing SRAM.
+    /// Wait, with a bound, for the current chunk to drain completely.
+    ///
+    /// On TX this guarantees the final byte has left the shift register and the
+    /// FIFO is empty before the next chunk arms or the caller deasserts CS.
+    /// On RX this also guarantees DMA has written the final SRAM byte.
     fn settle(&mut self) -> Result<(), Error> {
-        if self.direction != Dir::PeripheralToMemory {
-            return Ok(());
-        }
-        let deadline = deadline();
+        let mut timeout = Timeout::spi_drain::<T>();
         loop {
-            #[cfg(feature = "embassy")]
-            let dma_end = T::state().dma_done.load(Ordering::Relaxed);
-            #[cfg(not(feature = "embassy"))]
-            let dma_end = false;
-            if (dma_end || T::regs().int_flag().read().if_dma_end()) && T::regs().fifo_count().read().fifo_count() == 0
-            {
+            if let Some(error) = self.error() {
+                return Err(error);
+            }
+            let flags = T::regs().int_flag().read();
+            let count = fifo_count::<T>()?;
+            let idle = flags.free() && count == 0;
+            if self.direction == Dir::PeripheralToMemory {
+                #[cfg(feature = "embassy")]
+                let dma_end = T::state().dma_done.load(Ordering::Relaxed);
+                #[cfg(not(feature = "embassy"))]
+                let dma_end = false;
+                if (dma_end || flags.if_dma_end()) && idle {
+                    crate::dma::fence();
+                    return Ok(());
+                }
+            } else if idle {
                 return Ok(());
             }
-            if timed_out(deadline) {
+            if timeout.expired() {
                 return Err(Error::Timeout);
             }
             core::hint::spin_loop();
@@ -910,13 +896,27 @@ impl<'a, 'd, T: DmaInstance, M: Mode> DmaTransfer<'a, 'd, T, M> {
     }
 
     fn quiesce(&mut self) {
+        // An empty transfer never armed DMA. Taking the descriptor also
+        // makes Drop a no-op after an explicit stop.
+        if self.descriptor.take().is_none() {
+            return;
+        }
         let r = T::regs();
-        r.ctrl_cfg().modify(|w| w.set_dma_enable(false));
-        r.total_cnt().write(|w| w.set_total_cnt(0));
-        r.int_flag().write(|w| {
-            w.set_if_cnt_end(true);
-            w.set_if_dma_end(true);
-            w.set_if_fifo_ov(true);
+        critical_section::with(|_| {
+            r.inter_en().modify(|w| {
+                w.set_ie_cnt_end(false);
+                w.set_ie_dma_end(false);
+            });
+            r.ctrl_cfg().modify(|w| w.set_dma_enable(false));
+            crate::dma::fence();
+            if !self.finished {
+                // Only a cancelled or failed transfer can leave bytes queued.
+                r.total_cnt().write(|w| w.set_total_cnt(0));
+                let mode = r.ctrl_mod().read();
+                r.ctrl_mod().modify(|w| w.set_all_clear(true));
+                r.ctrl_mod().write(|w| *w = mode);
+            }
+            Self::clear_events();
         });
     }
 }
@@ -938,32 +938,22 @@ impl<T: DmaInstance> DmaTransfer<'_, '_, T, Async> {
         _irq: impl interrupt::typelevel::Binding<T::Interrupt, InterruptHandler<T>>,
     ) -> Result<&'static mut [u8], (Error, &'static mut [u8])> {
         while !self.finished {
-            if let Err(error) = wait_done::<T>().await {
-                self.quiesce();
-                return Err((error, self.buffer.take().unwrap()));
-            }
-            if let Err(error) = self.settle() {
-                self.quiesce();
-                return Err((error, self.buffer.take().unwrap()));
-            }
-            if let Err(error) = self.advance() {
-                self.quiesce();
-                return Err((error, self.buffer.take().unwrap()));
+            if let Err(error) = wait_done::<T>().await.and_then(|_| self.advance()) {
+                return Err((error, self.stop()));
             }
         }
-        self.quiesce();
-        Ok(self.buffer.take().unwrap())
+        Ok(self.stop())
     }
 }
 
 /// Wait for the controller to be idle before starting DMA.
 fn wait_idle<T: Instance>() -> bool {
-    let deadline = deadline();
+    let mut timeout = Timeout::one_ms();
     loop {
         if T::regs().int_flag().read().free() && fifo_count::<T>() == Ok(0) {
             return true;
         }
-        if timed_out(deadline) {
+        if timeout.expired() {
             return false;
         }
     }
@@ -1097,13 +1087,57 @@ fn fifo_count<T: Instance>() -> Result<u8, Error> {
     }
 }
 
-/// One millisecond from now, in system-clock cycles.
-fn deadline() -> u64 {
-    crate::internal::cycles() + u64::from(crate::rcc::clocks().sysclk.0) / 1000
+/// Use the clock already running after HAL init. A poll limit also bounds
+/// waits if the counter stalls while interrupts are masked.
+struct Timeout {
+    start: u32,
+    budget: u32,
+    polls: u32,
 }
 
-fn timed_out(deadline: u64) -> bool {
-    crate::internal::cycles().wrapping_sub(deadline) < (1 << 63)
+impl Timeout {
+    fn one_ms() -> Self {
+        Self::with_min_cycles(0)
+    }
+
+    fn spi_drain<T: Instance>() -> Self {
+        // Allow at least two byte times at slow SPI rates.
+        Self::with_min_cycles(u32::from(T::regs().clock_div().read().clock_div()) * 16)
+    }
+
+    fn with_min_cycles(min_cycles: u32) -> Self {
+        let cycles_per_ms = (crate::rcc::clocks().sysclk.0 / 1000).max(1);
+        let cycles = cycles_per_ms.max(min_cycles);
+        let budget = cfg_select! {
+            all(target_arch = "riscv32", feature = "time-driver-systick") => {
+                // Embassy reprograms the counter as it schedules alarms.
+                cycles.div_ceil(cycles_per_ms) * embassy_time_driver::TICK_HZ.div_ceil(1000) as u32
+            }
+            target_arch = "riscv32" => {
+                if pac::SYSTICK.ctlr().read().stclk() { cycles } else { cycles.div_ceil(8) }
+            }
+            _ => cycles,
+        };
+        Self {
+            start: Self::now(),
+            budget,
+            polls: cycles,
+        }
+    }
+
+    fn now() -> u32 {
+        cfg_select! {
+            all(target_arch = "riscv32", feature = "time-driver-systick") => embassy_time_driver::now() as u32,
+            all(target_arch = "riscv32", systick_downcounter) => !pac::SYSTICK.cntl().read().cntl(),
+            target_arch = "riscv32" => pac::SYSTICK.cntl().read().cntl(),
+            _ => 0,
+        }
+    }
+
+    fn expired(&mut self) -> bool {
+        self.polls = self.polls.saturating_sub(1);
+        self.polls == 0 || Self::now().wrapping_sub(self.start) >= self.budget
+    }
 }
 
 // --- instance and pins -----------------------------------------------------
