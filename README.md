@@ -36,6 +36,7 @@ this HAL.
 | `rcc` | HSI/HSE, dividers, PLL configuration |
 | `uart` | UART0–UART3, blocking and async, remapping, `embedded-io` |
 | `i2c` | I2C0 master, blocking and async, up to 400 kHz |
+| `soft-i2c` | Bit-banged I2C master on arbitrary GPIO pairs, blocking |
 | `spi` | SPI0/SPI1 master, blocking and async, SPI0 local DMA |
 | `adc` | Single conversion, temperature, battery, DMA scan, timed auto-DMA |
 | `touchkey` | Polled charge-transfer touch keys |

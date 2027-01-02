@@ -111,6 +111,10 @@ embassy = [
     "rt",
 ]
 
+## Software (bit-banged) I2C master on arbitrary GPIO pairs, for chips whose
+## hardware I2C pins are occupied (CH592: PB15/PB14 are the debug interface).
+soft-i2c = []
+
 ## Run the marked hot loops (bit-banged I2C, short `delay_us`) from RAM.
 ## Forwards to `qingke-rt`'s `highcode` feature, which copies the `.highcode`
 ## section into SRAM at boot. No effect while `qingke-rt` itself is absent.
