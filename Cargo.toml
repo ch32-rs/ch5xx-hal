@@ -75,8 +75,9 @@ rt = ["dep:qingke-rt"]
 
 # Chip-selection features. Exactly one must be enabled; `ch5xx-metapac` panics
 # otherwise. Each also selects the QingKe core, because Cargo cannot select a
-# dependency feature from `rt` based on another feature: V3A on CH570/CH572/
-# CH573, V3C on CH581/CH584/CH585/CH595, V4A on CH582/CH583 and V4C on CH592.
+# dependency feature from `rt` based on another feature: V3A on CH569/CH573,
+# V3C on CH570/CH572/CH581/CH584/CH585/CH595, V4A on CH582/CH583 and V4C on
+# CH592.
 #
 # CH571, CH584X and CH591 reuse these family files but remove or add blocks
 # the shared metadata does not model (CH571 drops touch keys and the 8-bit PWM
@@ -86,8 +87,8 @@ rt = ["dep:qingke-rt"]
 # in. CH582 and CH583 are on hardware; the others select a PAC and exist so a
 # shared driver can be compiled against their register block. CH564 is absent
 # because its GPIO block is not the port-register layout this driver programs.
-ch570 = ["ch5xx-metapac/ch570", "qingke/v3a", "qingke-rt?/v3a"]
-ch572 = ["ch5xx-metapac/ch572", "qingke/v3a", "qingke-rt?/v3a"]
+ch570 = ["ch5xx-metapac/ch570", "qingke/v3c", "qingke-rt?/v3c"]
+ch572 = ["ch5xx-metapac/ch572", "qingke/v3c", "qingke-rt?/v3c"]
 ch573 = ["ch5xx-metapac/ch573", "qingke/v3a", "qingke-rt?/v3a", "qingke-rt?/highcode"]
 ch569 = ["ch5xx-metapac/ch569", "qingke/v3a", "qingke-rt?/v3a"]
 ch581 = ["ch5xx-metapac/ch581", "qingke/v3c", "qingke-rt?/v3c"]
